@@ -102,3 +102,24 @@ The 0.1.0 content package was `content/pneumaticcraft.hmod` — 131,324 B, SHA-2
 `0cae9fda259bc50b9a7e167636a38103d129b5ed4ead61e09a9b0ca2daf9f205`, 25 entries, `no code: content
 only`, carried inside the `.hnmod` (the AE2 pattern). Both are retired evidence. The same 24 files
 are now part of the one flat package, `pneumaticcraft.hmod` (0.2.0).
+
+## Slice 6 - the safety-valve tube module
+
+Carried byte-for-byte from the same jar:
+
+| What | Jar path |
+|---|---|
+| item model | `assets/pneumaticcraft/models/item/safety_tube_module.json` |
+| texture | `assets/pneumaticcraft/textures/pnc_model/modules/safety_valve.png` |
+
+Written here:
+
+1. **The 26.3 item definition** `assets/pneumaticcraft/items/safety_tube_module.json`
+   (`{"model": {"type": "minecraft:model", "model": "pneumaticcraft:item/safety_tube_module"}}`).
+2. **The item declaration** `data/pneumaticcraft/horizon/item/safety_tube_module.json`
+   (the stick template - the module is a plain item, no block behind it) and a creative-tab
+   entry.
+
+The recipe and advancement are not carried (they need the item chain, as the machines'
+recipes). `tools/assemble_content.py` reproduces every file; it now also reproduces the
+wrench's carried files, which an earlier rerun would have deleted.

@@ -611,3 +611,833 @@ the `[[versions]]` record and links the file, and a **maintainer** runs `scripts
 submission.
 
 Skills: superpowers/using-superpowers, brainstorming, writing-plans, test-driven-development, systematic-debugging, verification-before-completion; BeautifulRust/rust-best-practices, rust-port
+
+## Slice 3 — re-cut at `7ec3f5b` + the pneumatic wrench (0.2.2, 2026-12-15)
+
+Skills: superpowers/using-superpowers, systematic-debugging, verification-before-completion; BeautifulRust/rust-best-practices
+
+### Gate (first, quoted in evidence/pneumaticcraft-repop/gate.log + gate-resume.log)
+
+- `notes.md` has no `## Next slice` heading; scoped goal = first Gaps row verbatim:
+  "**Pressure tubes' remaining half** — the pneumatic wrench (`sidesClosed`), tube modules
+  (pressure gauge, safety valve, regulator, gauges, thermometers…), camouflage, waterlogging, and
+  `tube_junction`". Per part: wrench-toggle **expressible** (`BlockPart::use_item_on` at the pin,
+  `ctl look-at`+`use-item`); tube modules `blocked(BE-inventory/menu surface; module blocks absent
+  from content)`; camouflage `blocked(custom model loader)`; waterlogging
+  `blocked(waterlogged state on the chorus-plant pipe template)`; `tube_junction` not carried
+  (two independent channels, full family).
+- `licence-gate.py pneumaticcraft` → `GPL-3.0-only status=ported -> dispatchable`, exit 0.
+  `dispatch-gate.py pneumaticcraft` → `registry -> OURS on main (status=ported): publish an
+  Update, never an Add`, exit 0. Merge-state: `gh pr list` search → only #1994 MERGED;
+  main `mods/pneumaticcraft.toml` kind=native-mod, owners=["AdLf0208"], head 0.2.1 → **0.2.2 unused**.
+- Manifest re-measured at gate: 0.2.1 at retired `0a875da91dbb0fdcb7ba8c42c11341aa229af51a` →
+  **recut to `7ec3f5b46c2cd06bff377e8080bffef3e7edff19` + mixins `e59da909…`, bump 0.2.1 → 0.2.2**.
+  Author repo `AdLf0208/pneumaticcraft_repressurized` resolves (registry source).
+  Route (final run): `ROUTE_DECISION backend=github kind=full run=49667256468`
+  (`ROUTE_RATIONALE=full: GH primary (GH core 87%, Circle remaining 29631/30000)`).
+
+### What landed: the wrench toggles a tube side (and upstream's neighbour rule)
+
+- Pure rules in `src/tubes.rs`: `Sides::toggle`, `to_bits`/`from_bits` round-trip (TDD red first:
+  `tubes-red.log`, 7 `E0599` errors → green **40 tests**).
+- `support.rs`: `side_of_hit_point` (upstream `getFocusedTubeSide`: dominant axis of the hit
+  offset from block centre) and `wrench_toggle` — toggle the focused side in the flat
+  `closed_sides` int, plus upstream's neighbour rule (closing a side also closes the facing
+  side of an adjacent tube whose links all lie on that axis). Both directions refuse
+  connections through closed sides (`canConnectPneumatic`), a closed side stops the dead-end
+  vent (`tube_leaks` already modelled this), and the readout now ends `links=<n> closed=<bits>`.
+  `PCW …` feedback lines are the harness readout for this hook (the SDK exports no logger).
+- The `pneumatic_wrench` item is carried (data declaration + model/texture/lang from the jar).
+- Deviations: sneak-right-click dismantling and wrench rotation of plain blocks are **not**
+  ported (a sneak click toggles here); the focus is upstream's, but this port's arm hit
+  resolves on the arm's side face, not the arm's end face.
+
+### Traps this slice found (each measured in a hosted run)
+
+1. **A part type attached twice is refused at launch.** Registering `TubePart` as both a
+   block-entity part and a block part crashes the game (`…is attached to
+   pneumaticcraft:pressure_tube twice`, run 49642869580, exit 3). And the reverse: a
+   block-entity-kind attachment alone never reaches `use_item_on`, whose dispatch reads only
+   the block-keys table (`dispatch_use_item_on` → `block_value`). Fix: two distinct part
+   types — `TubePart` (block entity) and `TubeBlockPart` (`block_part` per tube block).
+2. **`ctl interact` cannot aim at a tube arm.** The tube outline is one merged box (core and
+   arms share y/z ranges), so aim points are box centres: every click landed on the core's
+   south face (`point=[303.500, 101.501, -15.375]`, focused side south, `closed=8`, runs
+   49649495730/49654555998/49656028714). Fix: `ctl look-at <arm point>` + `ctl use-item`.
+3. **The Pipe template fights manual connection writes.** `Class::Pipe` neighbour updates
+   recompute each side from adjacency (`pipe_connects`), flipping a wrench-closed side back
+   to true at rest (tick read back `east=false`, ctl read `east=true`; runs 49658851343 /
+   49660578351). Fix: tube-tick property writes use
+   `set_block_property_with(…, CLIENTS|KNOWN_SHAPE)` so they trigger no neighbour shape updates.
+4. Harness races: `ctl quit` is async — control→mod launch raced it (exit 3, run 49617762106);
+   `control_leg` now waits for the socket to stop answering. The hosted template's inverted
+   leg exports `REGFILTER_SELFTEST=1` (pocketstorage's flip name), so the harness aliases it
+   to `SELFTEST=1`. `side_state`'s jq used `//`, discarding boolean `false` properties.
+
+### Verification (hosted run 49667256468, branch `test/github-actions-pneumaticcraft` @ final bytes)
+
+| Step | Result |
+|---|---|
+| ladder fmt / unit / clippy | `EXIT:0` ×3; **40 passed** (`unit.log`) |
+| e2e default | `PASS: … the pneumatic wrench closes a tube side (links 2->1, the next tube auto-closes to links=1, and the closed tube does not vent)` + `EXIT:0` |
+| e2e SELFTEST (inverted) | `FAIL: selftest: the ring kept all 4000 mL (as expected)` + `EXIT:1` |
+| phase I values | `links=1 closed=32`, blockstate `east=false,west=true`, next tube `links=1`, air `99323 -> 99766 mL` over the wait (no vent) |
+| workflow | `conclusion=success` (run 49667256468); logs mirrored to `evidence/github-actions-probes/pneumaticcraft/run-49667256468/`, copied to `evidence/pneumaticcraft-e2e/e2e-hosted-*.log` and `evidence/pneumaticcraft/repin-7ec3f5b/` |
+| gates | `check-e2e-logs.py pneumaticcraft pneumaticcraft-e2e --strict` → `logs=7 ok=7` exit 0; `check-slice.py pneumaticcraft --strict` → ok (pin, ladder, both verdicts, notes) |
+| screens | none — the harness is `--headless` and exports no `e2e-shots` artifact; no visual claim is made |
+
+Package: `pneumaticcraft.hmod` **234,682 B**, SHA-256
+`e1f9fef2e3ea4932b35e50bab776f6465ac7ceb1968650f9bc144ca799bb4eb0`, version-inside **0.2.2** at
+`7ec3f5b46c…`; two bare `cargo horizon-mod build` runs `cmp`-identical, `cargo horizon-mod check`
+exit 0. Earlier hosted runs this slice: 49599475448/49606356867/49609362367 (phase-I aim/toggle
+diagnosis), 49611646659 (compile), 49617762106 + 49642869580 (duplicate-attachment crash),
+49644217356/49646912561 (focus axis), 49649495730–49660578351 (arm aim + template fight),
+49662309000 (default PASS; template SELFTEST env name), 49664305475 (first success, identical
+package bytes; the harness then learned to re-print FAIL after its log dump so
+`check-slice.py` sees the verdict), **49667256468 success (acceptance, final bytes)**.
+
+### Coverage changes
+
+| Family | State |
+|---|---|
+| pneumatic wrench: toggle a tube side closed/open + neighbour auto-close | `tested` — e2e phase I (links 2->1, next tube links=1, closed=32, east=false, no vent) |
+| wrench rotation / sneak dismantle | `not ported` — recorded deviation above |
+| tube modules, camouflage, waterlogging, `tube_junction` | `blocked(…)` as in the gate |
+
+### Changelog 0.2.2
+
+> **0.2.2 — re-cut at Horizon `7ec3f5b` and the pneumatic wrench.** The package now names pin
+> `7ec3f5b46c2cd06bff377e8080bffef3e7edff19` (was the retired `0a875da`). Right-clicking a
+> pressure tube with the pneumatic wrench toggles the focused side open/closed
+> (`sidesClosed`): a closed side refuses the connection both ways, stops the dead-end vent,
+> and closing a side auto-closes the facing side of an adjacent tube whose links all lie on
+> that axis. The tube readout gains `closed=<bits>`. Proven in game hosted (run 49667256468):
+> links 2->1, next tube auto-closes to links=1, east=false on the block state, no vent from
+> the closed tube; slices 1–2 phases A–H unchanged and green in the same run, SELFTEST inverted.
+
+## Next slice
+
+- **Family:** the pneumatic wrench's remaining upstream behaviour — rotate a PneumaticCraft
+  block on plain right-click, dismantle it (drop as item) on sneak-right-click — for the two
+  machines and the tubes this port already ships.
+- **Gap line:** Gaps first bullet, "`tube_junction`…" aside — the wrench half that remains:
+  `support.rs` records "Sneak-right-click dismantling is not ported"; upstream's wrench
+  tooltip (carried lang) spells out rotate + sneak-dismantle.
+- **Tier fit:** `logic` surface on a `deep` mod — `BlockPart::use_item_on` is now proven on
+  this port (distinct block part type, `TubeBlockPart` pattern); rotation is a
+  `set_block_property(facing)` cycle, dismantle is remove-block + drop, no new API needed.
+- **In-game assertion:** give the wrench, `ctl look-at` a flux compressor's side point,
+  `ctl use-item`, assert `ctl block` facing cycles (east→south→west→north) and `/pneumaticcraft
+  info` still answers at the new facing; then `ctl interact … --sneak` on a tube and assert
+  the block is gone and its item is in the inventory. Pair with the existing SELFTEST inversion.
+
+
+## Slice 4 — the wrench's other half: rotate + sneak-dismantle (0.2.3, 2026-12-16)
+
+Skills: superpowers/using-superpowers, writing-plans, test-driven-development, systematic-debugging, verification-before-completion; BeautifulRust/rust-best-practices
+
+### Gate (log: `../_shared/evidence/pneumaticcraft/slice4-gate.log`)
+
+- Scoped goal = the tail `## Next slice` of the slice-3 section (quoted verbatim in the log):
+  the wrench's remaining upstream behaviour, rotate on plain right-click and dismantle on
+  sneak-right-click, for the two machines and the tubes.
+- `licence-gate.py pneumaticcraft` -> `GPL-3.0-only  status=ported -> dispatchable`, exit 0.
+  `dispatch-gate.py pneumaticcraft` -> `OURS on main (status=ported): publish an Update, never
+  an Add`, exit 0. Merge state: `main` head 0.2.2 (PR #2420 MERGED 2026-12-15), so 0.2.3 is unused.
+- Manifest re-measured: already `7ec3f5b46c…` + `e59da909…`, version 0.2.2 -> **no recut for the
+  pin** (Task 2's recut branch does not apply); the version moves to 0.2.3 only because this
+  slice lands a product change. Delivered package before: 234,682 B, `e1f9fef2…4eb0`, 0.2.2.
+- Author repo: `AdLf0208/pneumaticcraft_repressurized` (PUBLIC, `main`), by `gh repo view`.
+- Resume check: the last hosted run was the 0.2.2 acceptance (49667256468, success), 0.2.2 is
+  merged, and the tree is unchanged; nothing to adopt.
+
+### Per-part verdicts at the pin
+
+| Part | Verdict | Pin surface |
+|---|---|---|
+| rotate a machine on a plain click | expressible | `ServerHost::set_block_property` (`host/block_states.rs:69`), `BlockClick.hit` (`block/types.rs:427`) |
+| sneak-click dismantle | expressible | `ItemPart::on_item_use_first` (server, `OnItemUseFirstEvent { stack, click }`), `PlayerRef::level`/`game_mode` (generated host), `EntityRef::is_shift_key_down` (the server's shift flag, generated host), `LevelWriteHost::remove_block`, `LevelHost::spawn_item`, `Host::item_key`, `ItemStack::apply_components` + `minecraft:block_entity_data` |
+| the wrench's own air pressure | not ported | no item air handler in this port (deviation 11) |
+| tube modules / camouflage / waterlogging / junction | unchanged gaps | as in the slice-3 gate |
+
+Format: `logic`-shaped work on a `deep` mod (blocks, items, one click hook), no renderer,
+entity AI or dimension.
+
+### Upstream source analysis (recorded, clone deleted)
+
+`https://github.com/TeamPneumatic/pnc-repressurized`, branch `1.21` (shallow clone), commit
+`0206d0095c7a18e130f549629481e1cd084a51ba` (2026-12). Files read:
+`common/item/PneumaticWrenchItem.java`, `common/block/AbstractPneumaticCraftBlock.java`,
+`api/block/IPneumaticWrenchable.java`, `common/block/FluxCompressorBlock.java`,
+`common/block/PneumaticDynamoBlock.java`, `common/block/PressureTubeBlock.java`.
+Behaviours extracted (not code copied):
+
+- the wrench is `onItemUseFirst`; on a PNC block it calls `onWrenched`, else it rotates any block
+  with a facing property (this port does the PNC blocks only);
+- `onWrenched` sneak: `preserve = te is PNC BE`; drop resources when `!creative || preserve`;
+  then `world.removeBlock(pos, false)`;
+- `onWrenched` plain: if rotatable, `side = clicked` (forced `UP` when `canRotateToTopOrBottom`
+  is false), then if `facing.getAxis() != side.getAxis()` turn
+  `facing.getClockWise(side.getAxis())`. The flux compressor is horizontal-only, the dynamo
+  is six-way;
+- the tube overrides it: sneak drops only `!creative`, and a plain click toggles the focused
+  side (already ported in slice 3).
+
+Redo finding: `Direction.getClockWise(Axis)` takes the **axis**, so either face of an axis
+turns the same way; the first implementation used the clicked face's signed vector and a unit
+test caught it (`left: Up, right: Down`). The pure rule now canonicalises the axis
+(`wrench::axis_of`).
+
+### What landed
+
+- `src/wrench.rs` (new, pure): `rotated(facing, clicked, vertical_ok)` = upstream's rotate
+  branch, `clockwise(facing, axis)` = the quarter turn seen from the axis's positive side (the
+  cross product), `axis_of`, `on_same_axis`, `normal`, `side_of`. 4 tests.
+- `src/support.rs`: `WrenchPart` (`ItemPart::on_item_use_first`) registered on the wrench
+  item; `wrench_click` (dismantle on sneak, rotate a machine on plain, a tube's plain click
+  left to `TubeBlockPart`); `rotate` (reads `facing`, writes `set_block_property`); `dismantle`
+  (drops the item with `minecraft:block_entity_data` and removes the block, machine always,
+  tube only outside creative); the `say` feedback line is a free function now.
+
+### Deviations (recorded)
+
+11. **The wrench's own air is not modelled.** Upstream's wrench is a pressurisable item:
+    PNC wrenching needs pressure > 0.1 bar and spends `USAGE_PNEUMATIC_WRENCH` (rotating a
+    plain block is free). This port has no item air handler yet, so the wrench works at any
+    time and spends nothing. Its charging station is a later machine family.
+12. **No wrench sound and no advancement triggers** (`PacketPlaySound`, `ModCriterionTriggers`);
+    the SDK exports no logger and this port has no sound path for a click.
+13. **Rotation covers this port's blocks only**: upstream also rotates any other block whose
+    state has a facing property. Ours are the two machines; the tubes have no facing.
+14. **Dismantle removes first and spawns after** (upstream drops, then removes). Same effect;
+    the drop position is not in the removed block's collision.
+15. **No `onBlockRotated` block-entity callback**: upstream notifies the BE, this port's
+    machines re-read `facing` from the block state every tick and cache nothing.
+
+`## Upstream defects fixed`: none found in this slice.
+
+### Red -> green (hosted, TDD)
+
+Red first, hosted: run **49790110718** (branch `test/github-actions-pneumaticcraft`), ladder:
+`test result: FAILED. 40 passed; 3 failed` with the three new `wrench::tests` panicking
+`not yet implemented: the quarter turn around the clicked axis` / `… upstream's rotate rule`,
+`EXIT:101`. The 40 are the baseline (16 `runtime::`, 12 `support::`, 12 `tubes::`) and stayed
+green.
+
+Green: **43 passed, 0 failed** (4 new `wrench::tests`).
+
+### Verified in game (hosted run 49804575209, branch @ final bytes, conclusion success)
+
+| Step | Result |
+|---|---|
+| ladder fmt / unit / clippy | `EXIT:0` x3; **43 passed**; clippy `-D warnings` clean |
+| e2e default | `PASS: … the wrench rotates a machine around the clicked face's axis and sneak-dismantles a machine (dropping its saved data) and a tube (survival only)` + `EXIT:0` |
+| e2e SELFTEST (inverted) | `FAIL: selftest: the wrench turned east -> south (as expected)` + `EXIT:1` |
+| phase J, J1 | compressor `facing` east -> south -> west -> north -> east, from the top and the south face alike (the face is forced to `up`) |
+| phase J, J2 | dynamo east x up -> south; south click on the south face -> kept (axis rule); east x south -> down |
+| phase J, J3 | sneak-dismantle in creative: block gone, item dropped, `block_entity_data` {air: 1969, fe_rate: 40, id: "pneumaticcraft:flux_compressor", …}; the machine read 2540 mL just before (it leaks while standing, so the item carries what the last tick saved) |
+| phase J, J4 | creative tube: removed, **no drop**; survival tube: removed, dropped, `block_entity_data` {id: "pneumaticcraft:pressure_tube", air: 4000} exactly |
+| workflow | run 49804575209 `conclusion=success`; logs mirrored to `../_shared/evidence/github-actions-probes/pneumaticcraft/run-49804575209/` |
+| screens | none: the harness is `--headless` and exports no `e2e-shots` artifact; no visual claim is made |
+
+Diagnosed runs this slice (kept): 49794553379 (three compile errors: `is_shift_key_down` is on
+`EntityRef`, `hit.face` is a normal vector, the items accessor), 49795808245 (`host.entity`/
+`host.item_key` are reached directly on `Host`), 49797336105 (unit: the axis-sign test;
+e2e: `ctl interact` face unreachable at floor level), 49800300402 (cancelled: unformatted
+bytes from a dispatch chained past a failed `rustfmt --check`), 49802634177 (clippy
+`question_mark` on the `let…else`; everything else green).
+
+Package: `pneumaticcraft.hmod` **239,925 B**, SHA-256
+`3edcb12a48ea28c5f7fcccc4600bb168693999f7d02be9ee8648e82c16659ba1`, version inside **0.2.3** at
+`7ec3f5b46c…`; two bare `cargo horizon-mod build` runs `cmp`-identical; `cargo horizon-mod
+check` exit 0; 66 files.
+
+### Coverage changes
+
+| Family | State |
+|---|---|
+| wrench rotate: compressor around Y, dynamo around the clicked axis (axis rule) | `tested` — e2e J1, J2 |
+| wrench sneak-dismantle: machine (always drops, saved data carried), tube (survival only) | `tested` — e2e J3, J4 |
+| wrench air cost / durability | `not ported` — deviation 11 |
+| wrench sound, advancements | `not ported` — deviation 12 |
+| rotating arbitrary non-PNC blocks | `not ported` — deviation 13 (scope: this port's blocks) |
+
+### Changelog 0.2.3
+
+> **0.2.3 — the wrench's other half.** The pneumatic wrench now rotates a machine on a
+> plain right-click (the flux compressor turns around Y, the six-way dynamo around the
+> clicked face's axis, and a click on the facing's own axis changes nothing) and
+> sneak-right-click dismantles a PneumaticCraft block: the machine always drops (its saved
+> air/FE rides the item as vanilla `minecraft:block_entity_data`), the tube drops in survival
+> only, as upstream's own override does. Proven in game hosted (run 49804575209): facing
+> east->south->west->north->east on the compressor, the dynamo's axis rule, a creative machine
+> dismantle carrying air: 1969, and a survival tube dismantle carrying air: 4000 exactly;
+> the inverted SELFTEST fails at the wrench phase. Slice 1-3 phases stay green in the same run.
+> Not ported: the wrench's own air pressure, its sound and advancements, and rotation of
+> non-PneumaticCraft blocks.
+
+## Next slice
+
+- **Family:** the overpressure explosion (`doOverpressureChecks`): a machine or tube at or
+  past its danger pressure is damaged/explodes, with the block removed and its neighbours
+  hurt, and a burst tube losing its air.
+- **Gap line:** Gaps bullet "**Overpressure explosion** (`doOverpressureChecks`) - not
+  ported; nothing in the slice reaches 20 bar without the harness, and the harness clamps at
+  the critical 25 bar."
+- **Tier fit:** `machines` on a `deep` mod, pure pressure maths plus one tick branch; the pin
+  has `level_explosion_destroy_blocks` and the `explosion_*` hooks (`explosion_detonate`,
+  `explosion_resistance`, `explosion_knockback`), so the blast is expressible. The harness
+  clamp at critical pressure must be revisited so the e2e can reach danger.
+- **In-game assertion:** place a basic tube, `/pneumaticcraft air <pos> <critical+1>` (the
+  setter must allow it or the explosion never runs), tick, then assert the tube block is gone
+  (or the block is damaged), a nearby drop/flower is destroyed or the player took damage, and
+  a control tube at danger-1 bar survives whole; pair with the existing SELFTEST inversion.
+
+## Slice 5 — the overpressure explosion (0.2.4, 2026-12-16)
+
+Skills: superpowers/using-superpowers, writing-plans, test-driven-development, systematic-debugging, verification-before-completion; BeautifulRust/rust-best-practices
+
+Pin: `7ec3f5b46c2cd06bff377e8080bffef3e7edff19` + mixins `e59da9094f0c2fdda6c627fe9eff22dec6a906f0` (unchanged from slice 4; no recut).
+
+### Gate (log: `../_shared/evidence/pneumaticcraft/slice5-gate.log`)
+
+- Scoped goal = the tail `## Next slice` of the slice-4 section (quoted verbatim in the log):
+  the overpressure explosion (`doOverpressureChecks`), with the harness clamp at the critical
+  pressure revisited so the e2e can reach danger.
+- `licence-gate.py pneumaticcraft` -> `GPL-3.0-only  status=ported -> dispatchable`, exit 0.
+  `dispatch-gate.py pneumaticcraft` -> `OURS on main (status=ported): publish an Update, never
+  an Add`, exit 0. Merge state: `main` head 0.2.2, PR #2571 (0.2.3) OPEN, so **0.2.4 is unused**.
+- Manifest re-measured: already `7ec3f5b46c…` + `e59da909…`, version 0.2.3 -> **no recut for the
+  pin** (Task 2's recut branch does not apply); the version moves to 0.2.4 only because this
+  slice lands a product change.
+- Delivered package before: 239,925 B, `3edcb12a…9ba1`, 0.2.3.
+- Author repo: `AdLf0208/pneumaticcraft_repressurized` (PUBLIC, `main`), by `gh repo view`.
+- Resume check: the last hosted run was the 0.2.3 acceptance (49804575209, success), the
+  branch head was unchanged and 0.2.3 sits in the open PR; nothing to adopt.
+
+### Per-part verdicts at the pin
+
+| Part | Verdict | Pin surface |
+|---|---|---|
+| the overpressure rule (air gain, danger, draw, critical) | expressible | pure rule in `src/overpressure.rs` |
+| the draw from the level's random | expressible | `LevelRef::with_random` + `LegacyRandom::next_float` (`RandomSource`), `host/levels.rs:713` |
+| the blast (radius 1, BLOCK) | expressible | `LevelRef::explode` (`level_explode`, `host/levels.rs:1724`) with `ExplosionSettings::default()` / `ExplosionInteraction::Block` |
+| the block's own removal | expressible | `LevelRef::remove_block` (already used by the wrench dismantle) |
+| the creak sound | not ported | this port has no sound path in a block tick |
+| the safety-valve cap (a module) | not carried | tube modules are not ported |
+
+Format: `machines`-shaped work on a `deep` mod (one tick branch + a blast), no renderer, entity AI or dimension.
+
+### Upstream source analysis (recorded, clone deleted)
+
+`https://github.com/TeamPneumatic/pnc-repressurized`, branch `1.21` (shallow clone), commit
+`0206d0095c7a18e130f549629481e1cd084a51ba` (2026-12). Files read:
+`common/capabilities/MachineAirHandler.java` (`tick`, `doOverpressureChecks`),
+`api/pressure/PressureTier.java`, `common/block/entity/AbstractAirHandlingBlockEntity.java`.
+
+Behaviours extracted (not code copied):
+- the check runs only when `air > prevAir` and `pressure > danger`;
+- `range = critical - danger`, `delta = pressure - danger`, `rnd = random.nextFloat() * range`;
+- explode when `rnd < delta / 125` **or** `pressure > critical`; else creak when `rnd < delta / 25`;
+- on explode: `world.explode(null, centre, 1.0F, BLOCK)` then `world.destroyBlock(pos, false)`;
+- `prevAir` is saved at the end of the handler tick, **before** the leak (the leak never re-arms the check);
+- a safety-valve module replaces the check with a cap at the critical pressure (not ported).
+
+### What landed
+
+- `src/overpressure.rs` (new, pure): `check(pressure, danger, critical, air_increased, draw)`
+  -> `Overpressure::{Nothing, Creak, Explode}`, upstream's branches in f32 maths, and
+  `DANGER_PRESSURE` 20.0 (`PressureTier.TIER_TWO`). 6 tests.
+- `src/support.rs`: `KEY_PREV_AIR` in the saved compound; the check in both ticks (after the
+  dispersion, before the leak, as upstream orders it); `overpressure_check` (draws the level's
+  random only when it runs) and `explode` (the blast + `remove_block`, result in a `PCE …` line).
+- `src/runtime.rs`: `HARNESS_PRESSURE_FACTOR` 2.0 + `harness_ceiling`; both `set_air`s and
+  `Tube::clamped_air` use it (the old clamp at critical made the explosion unreachable).
+
+### Deviations (recorded)
+
+16. **The creak is silent.** Upstream plays `ModSounds.CREAK`; this port has no sound path in a
+    block tick, so the creak branch only prints `PCC creak …`.
+17. **`prev_air` is saved**, where upstream keeps `prevAir` in memory (it resets to 0 on load, so
+    upstream re-arms the check after a reload). This port rebuilds its block entity every tick,
+    so the field travels in the compound; a reload therefore does not re-arm the check.
+18. **The harness clamp is twice the critical pressure**, not the critical one: the explosion
+    must be reachable from `/pneumaticcraft air`. The command is ours (upstream has none), so
+    this is a harness change, not a behaviour change.
+19. **The blast's neighbours.** At this port's block resistance (10) a radius-1 blast destroys
+    no neighbour block (a ray spends its power entering the source block's own cell), so the
+    in-game check asserts the handler's destruction and the control's survival; the blast
+    result is in the `PCE` line (measured `blast=ok removed=true`).
+
+### Harness changes
+
+- Phases B and I now run at 19 bar (was 25): with the check live, a tier-two handler at 25 bar
+  with rising air had a 0.8 % explosion chance per tick, which would have made the transport
+  phases flaky. 19 bar still exceeds the dynamo's 15 bar gate and stays below every danger pressure.
+- Phase F now fills each tube to exactly its danger pressure (was the critical clamp): it pins
+  the volumes and the tiers' danger values, and at exactly danger the check does not run.
+- Phase K is new (explosion + controls); the SELFTEST inversion moved from J1 to K1.
+
+`## Upstream defects fixed`: none found in this slice.
+
+### Red -> green (hosted, TDD)
+
+Red first, hosted: run **a5fb7d25-a907-4863-8297-c2e865ac1684** (CircleCI, branch
+`test/github-actions-pneumaticcraft`): `test result: FAILED. 44 passed; 5 failed` with the five
+new `overpressure::tests` panicking `not yet implemented: the overpressure draw`, `EXIT:101`.
+The 44 are the baseline (16 `runtime::`, 12 `support::`, 12 `tubes::`, 4 `wrench::`) and stayed green.
+
+Green: **49 passed, 0 failed** (6 new `overpressure::tests`; the clamp test changed in `runtime::` and in `tubes::`).
+
+### Verified in game (CircleCI run c1e6164e, `test/github-actions-pneumaticcraft` @ final bytes, conclusion success)
+
+| Step | Result |
+|---|---|
+| route | `ROUTE_DECISION backend=circle kind=full` (`ROUTE_RATIONALE=full: spend-Circle-first remaining 22891 > 25% of 30000 (GH core 87%)`), pipeline 16 |
+| ladder fmt / clippy / unit | `EXIT:0` x2; **49 passed** (`unit.log`); clippy `-D warnings` clean |
+| e2e default | `PASS: … an overpressured tube (8 bar) and machine (26 bar) explode while a control tube (4 bar) and machine (19 bar) below danger survive` + `EXIT:0` |
+| e2e SELFTEST (inverted) | `FAIL: selftest: the 8 bar tube exploded (as expected)` + `EXIT:1` |
+| phase K | tube at 8 bar: `minecraft:air`; `PCE overpressure at [309, 101, 12] blast=ok removed=true`; control 4 bar: `pneumaticcraft:pressure_tube air=4000`; compressor 26 bar: `minecraft:air`; control 19 bar survived |
+| workflow | conclusion success (run c1e6164e); logs mirrored to `../_shared/evidence/github-actions-probes/pneumaticcraft/run-c1e6164e-…/` and `slice5-0.2.4/` |
+| gates | `check-e2e-logs.py pneumaticcraft --strict` -> `logs=6 ok=6` exit 0; `check-slice.py pneumaticcraft --strict` -> ok (pin, ladder, both verdicts, notes) |
+| screens | none: the harness is `--headless` and exports no `e2e-shots` artifact; no visual claim is made |
+
+Earlier runs this slice: a5fb7d25 (red as intended), 8d199c3e (clippy `collapsible_if` +
+`too_many_arguments`, a stale 23.5 bar threshold on the B1 tube, and an e2e FAIL at that threshold
+— all fixed; its unit step was already green at 49).
+
+### Package
+
+`pneumaticcraft.hmod` **243,605 B**, SHA-256
+`e0dac71602e4452c56468a113dd4a2a4dc220119bc8cd88662a6a3f2e410a488`, version inside **0.2.4** at
+`7ec3f5b46c…`; two bare `cargo horizon-mod build` runs `cmp`-identical; `cargo horizon-mod check`
+exit 0; `fits --build 7ec3f5b` -> `7ec3f5b  made for`.
+
+### Coverage changes
+
+| Family | State |
+|---|---|
+| overpressure check: air gain, danger band, draw, critical explosion | `tested` — unit tests + e2e K (tube 8 bar, machine 26 bar) |
+| tier-two machine danger/critical (20/25) | `tested` — `the_machines_are_tier_two`, e2e K3/K4 |
+| blast (radius 1, BLOCK interaction) and block removal | `tested` — e2e K1/K3, `PCE … blast=ok removed=true` |
+| controls below danger survive whole | `tested` — e2e K2/K4 |
+| creak sound | `not ported` — deviation 16 |
+| safety-valve cap | `not carried` — tube modules |
+
+### Changelog 0.2.4
+
+> **0.2.4 — the overpressure explosion.** A handler that gains air while above its tier's
+> danger pressure now draws the level's random and can explode (past the critical pressure it
+> always does), exactly as upstream's `doOverpressureChecks`: the blast is called and the block
+> is removed. The `/pneumaticcraft air` harness may now fill to twice the critical pressure so
+> the danger band is reachable. Proven in game hosted (CircleCI run c1e6164e): an 8 bar basic
+> tube and a 26 bar compressor exploded (`blast=ok removed=true`), while a 4 bar tube and a
+> 19 bar compressor below danger survived; the inverted SELFTEST fails at the explosion phase.
+> Slices 1-4 phases stay green in the same run. Not ported: the creak sound, the safety-valve
+> module cap.
+
+## Next slice
+
+- **Family:** the safety-valve tube module: install it on a tube (upstream installs modules by
+  right-clicking the tube with the module item, and the wrench removes them), and it replaces
+  the overpressure check with a cap at the critical pressure.
+- **Gap line:** Gaps first bullet, "tube modules (pressure gauge, safety valve, regulator,
+  gauges, thermometers…)".
+- **Tier fit:** `machines` on a `deep` mod: the module is an item plus a flag on the tube's saved
+  compound; the cap is the branch upstream has where the check now sits (`safetyLeakDir`, read in
+  `MachineAirHandler.tick`). No menu is needed for the safety valve itself (the gauge's GUI is a
+  separate family).
+- **In-game assertion:** place a tube with the safety valve installed, `/pneumaticcraft air` it
+  past the critical pressure, tick, and assert it did NOT explode and reads the critical cap;
+  the same fill on a tube without the module explodes (the K phase). Pair with the SELFTEST
+  inversion.
+
+## Slice 6 - the safety-valve tube module (0.2.5, 2026-12-16)
+
+Skills: superpowers/using-superpowers, writing-plans, test-driven-development, systematic-debugging, verification-before-completion; BeautifulRust/rust-best-practices
+
+Visual: headless (the harness launches --headless and takes no screenshots; it has no --offscreen launch or ctl screenshot step), no frames, no visual claim
+
+Pin: `7ec3f5b46c2cd06bff377e8080bffef3e7edff19` + mixins `e59da9094f0c2fdda6c627fe9eff22dec6a906f0` (unchanged from slice 5; no recut).
+
+### Gate (log quoted in the slice report)
+
+- Scoped goal = the tail `## Next slice` of the slice-5 section, verbatim: the safety-valve tube
+  module - install it on a tube (upstream installs modules by right-clicking the tube with the
+  module item, and the wrench removes them), and it replaces the overpressure check with a cap
+  at the critical pressure.
+- `licence-gate.py pneumaticcraft` -> `GPL-3.0-only  status=ported -> dispatchable`, exit 0.
+  `dispatch-gate.py pneumaticcraft` -> `OURS on main (status=ported): publish an Update, never
+  an Add`, exit 0.
+- Merge state: `main` head 0.2.3, PR #2613 (0.2.4) OPEN -> **0.2.5 unused**. Author repo
+  `AdLf0208/pneumaticcraft_repressurized` (PUBLIC, `main`).
+- Delivered package before: **243,605 B**, `e0dac716…a488`, 0.2.4 (the slice-5 record; the
+  package is replaced by this slice's).
+- Resume check: the 0.2.4 acceptance runs are recorded in the slice-5 section; nothing in
+  flight, nothing redone.
+
+### Per-part verdicts at the pin
+
+| Part | Verdict | Pin surface |
+|---|---|---|
+| the valve's threshold (19.9 advanced, 4.92 otherwise) | expressible | pure rule in `src/safety_valve.rs` |
+| the hysteresis and the critical cap | expressible | pure rule, same module |
+| install on a tube side (right-click with the item) | expressible | `BlockPart::use_item_on` on the tube (`BlockClick::stack`, hit point) |
+| detach with the wrench (sneak) | expressible | `ItemPart::on_item_use_first` (already the wrench's path) |
+| the vent (leak from the valve's side) | expressible | the tube tick's existing leak arithmetic |
+| the module renderer on the tube | not ported | no block entity renderer in this port |
+| the redstone threshold, the expansion card, the module GUI | not carried | needs the upgrade/item systems |
+| the other module types (gauge, regulator, thermostat, air grate…) | not carried | separate families |
+
+Format: `machines`-shaped work on a `deep` mod (an item + a flag on the tube's saved compound + one tick branch).
+
+### Upstream source analysis (recorded, clone deleted)
+
+`https://github.com/TeamPneumatic/pnc-repressurized`, branch `1.21` (shallow clone), commit
+`0206d0095c7a18e130f549629481e1cd084a51ba` (2026-12-06). Files read:
+`common/capabilities/MachineAirHandler.java` (`tick`, the `safetyLeakDir` branch,
+`handleAirLeak`), `common/tubemodules/SafetyValveModule.java`,
+`common/tubemodules/AbstractTubeModule.java`, `common/tubemodules/AbstractRedstoneReceivingModule.java`,
+`common/block/PressureTubeBlock.java` (`useItemOn`, `tryPlaceModule`, `onWrenched`),
+`common/block/entity/tube/PressureTubeBlockEntity.java` (`mayPlaceModule`, `setModule`),
+`common/item/TubeModuleItem.java`, `api/pressure/PressureTier.java`.
+
+Behaviours extracted (not code copied):
+- with a module on the tube, the handler's overpressure check is **not** run; instead the
+  `safetyLeakDir` branch runs: update the hysteresis flag, then cap the air at
+  `critical * volume` when the pressure is at or past critical;
+- the vent direction is the module's side; the air is lost through `handleAirLeak`, the
+  ordinary `(int)(pressure * 40) + 20` leak, when the flag is set;
+- the hysteresis: start when `pressure > threshold`, stop when `pressure + 0.2 <= threshold`;
+- the threshold: advanced tube danger == 20 -> **19.9**, every other tube -> **4.92** (except
+  when the module is upgraded with an expansion card, where the redstone-configured bounds
+  apply - not carried);
+- install: `mayPlaceModule` = no module on that side, side not wrench-closed, no inline
+  conflict; the item is shrunk outside creative; sneak-click installs on the opposite side;
+- detach: a sneak wrench click on a tube with a module on the focused side drops the module
+  (outside creative) and keeps the tube; otherwise it dismantles the tube.
+
+### What landed
+
+- `src/safety_valve.rs` (new, pure): `threshold(danger)`, `venting(pressure, threshold,
+  was_venting)` and `capped_air(air, volume, critical)`, plus `ADVANCED_TUBE_DANGER` 20.0.
+  4 tests.
+- `src/support.rs`: `SAFETY_VALVE` id, `KEY_SAFETY_VALVE_SIDES` and `KEY_SAFETY_LEAKING`;
+  `module_sides`; `focused_side` (shared with the wrench toggle); `install_module` on the
+  tube's `use_item_on`; `detach_module` on the wrench's sneak click; the safety branch in
+  `tube_tick` (check replaced, hysteresis saved, cap, vent from the module's side, else the
+  dead-end leak); `modules=<bits>` in the `/pneumaticcraft info` line.
+- `src/tubes.rs`: `Sides::remove`.
+- Content: the `pneumaticcraft:safety_tube_module` item - the jar's item model and
+  `safety_valve.png` texture, the 26.3 item definition, the `horizon/item` declaration (stick
+  template) and a creative-tab entry - all reproduced by `tools/assemble_content.py`, which
+  now also reproduces the wrench's four files (a rerun used to delete them).
+- `tools/parse_info.py`: the optional `modules=` field.
+- `tools/e2e.sh`: phase L; the SELFTEST inversion moved from K to L.
+
+### Deviations (recorded)
+
+20. **The module item is not consumed on install.** The pin hands the clicked stack to the
+    hook read-only (`BlockClick::stack`) and exposes no inventory write, so upstream's
+    `heldStack.shrink(1)` outside creative has no route; the creative harness is unaffected.
+21. **`safety_leaking` is saved** in the tube's compound, where upstream keeps it in memory
+    (`safetyLeaking` resets on load). Same class as deviation 17 (`prev_air`).
+22. **Several safety valves on one tube**: upstream's `safetyLeakDir` is whichever module
+    ticked last; this port uses the first side in Minecraft's side order, with one shared
+    hysteresis flag and one cap.
+23. **No module renderer**: the module item is carried and the module's effect works, but
+    nothing is drawn on the tube (this port has no block entity renderer).
+24. **Not carried**: the redstone-configured threshold and the expansion-card upgrade, the
+    module GUI, and every other module type (pressure gauge, regulator, thermostat, air
+    grate…).
+
+`## Upstream defects fixed`: none found in this slice.
+
+### Harness changes
+
+- Phase L is new: install on a basic tube, fill to 9 bar (past critical 7), assert survival and
+  the 4.92 bar band; the same fill on a tube without the module explodes (the differential);
+  the advanced tube at 24 bar settles in its own 19.9 bar band; a sneak wrench click detaches
+  the module (survival drop).
+- The SELFTEST inversion is L1 now (it was K1).
+- Phase I fills the dynamo's FE buffer too, so the 19 bar line stops draining (a measured
+  flake: the selftest leg read 15.197 bar).
+- J4's drop pickup and L's install click are retried: both flaked on both backends.
+
+### Red -> green (hosted, TDD)
+
+Red first, hosted (CircleCI run `0945621a-9145-4b3b-9477-7df049fbe1df`, pipeline 19):
+`test result: FAILED. 50 passed; 4 failed` - the four new `safety_valve::tests` panicking
+`not yet implemented`, `EXIT:101` - and the e2e crashed on the stub
+(`safety_valve.rs:33 not yet implemented: the safety valve threshold`) after
+`PCV installed safety valve side=south`.
+
+Green (GitHub Actions run **49861949534**, branch `test/github-actions-pneumaticcraft`,
+conclusion success): **54 passed, 0 failed**, clippy `-D warnings` clean, e2e `PASS` +
+`EXIT:0`, SELFTEST `FAIL: selftest: the safety-valve tube did not explode (as expected)` +
+`EXIT:1`.
+
+Failed attempts before it, each fixed: `0b263dbe` (the L tube stood next to a K tube, so its
+dead-end leak emptied it after the valve stopped - L moved to an empty spot), `328db9af` and
+`49853159538` (the advanced-tube install click dispatched nothing - retried), `d1c8c8d8`
+(the J4 drop was not picked up - retried onto the item).
+
+### Verified in game (GH Actions run 49861949534, `test/github-actions-pneumaticcraft` @ final bytes)
+
+| Step | Result |
+|---|---|
+| route | `ROUTE_DECISION backend=github kind=full` |
+| ladder fmt / unit / clippy | `EXIT:0`; **54 passed**; clippy `-D warnings` clean |
+| e2e default | `PASS: …and a safety-valve module keeps a 9 bar tube from exploding (venting it to its threshold band) and an advanced one at its 19.9 bar threshold, while the same fill without the module explodes` + `EXIT:0` |
+| e2e SELFTEST (inverted) | `FAIL: selftest: the safety-valve tube did not explode (as expected)` + `EXIT:1` |
+| phase L | basic tube: 9 bar -> `air=4698 bar=4.698 modules=8` (survived); control: exploded; advanced: 24 bar -> `air=78164 bar=19.541`; detach: `tube kept, module dropped (1 -> 2), modules=0` |
+| workflow | conclusion success |
+| gates | `check-e2e-logs.py pneumaticcraft --strict`, `check-slice.py pneumaticcraft --strict`, `check-skills.py --notes ports/pneumaticcraft --strict`, `check-skills.py --vision`, `verify-sdk-package.py` - all exit 0 (quoted in the slice report) |
+| screens | none: `--headless`, no `e2e-shots` artifact; no visual claim |
+
+### Package
+
+`pneumaticcraft.hmod` **249,039 B**, SHA-256
+`285631cda6a877593f42a93beb442b438fd80eeabb836cf9153ab977bc7ff349`, version inside
+**0.2.5** at `7ec3f5b46c…`; two bare `cargo horizon-mod build` runs `cmp`-identical;
+`cargo horizon-mod check` exit 0; `fits --build 7ec3f5b` -> `7ec3f5b  made for`.
+
+### Coverage changes
+
+| Family | State |
+|---|---|
+| safety-valve install on a tube side (right-click) | `tested` - L0/L3M (`modules=8`) |
+| safety-valve detach (sneak wrench, survival drop) | `tested` - L4 |
+| overpressure check replaced while installed | `tested` - L1 (9 bar survives), L2 differential |
+| threshold 4.92 (basic/reinforced) | `tested` - unit + L1 band |
+| threshold 19.9 (advanced) | `tested` - unit + L3 band |
+| hysteresis (0.2 bar) | `tested` - unit tests |
+| critical cap | `tested` - unit tests (the cap is transient in game: the vent lowers the pressure in the same ticks) |
+| redstone threshold, expansion card, module GUI | `not ported` - deviation 24 |
+| module renderer on the tube | `not ported` - deviation 23 |
+| other module types | `not carried` - deviation 24 |
+
+### Changelog 0.2.5
+
+> **0.2.5 - the safety-valve tube module.** Right-click a tube side with the safety valve to
+> install it (the wrench sneak-click detaches it again, dropping it outside creative): it
+> replaces the overpressure explosion with a vent above its threshold (4.92 bar, 19.9 on the
+> advanced tube) and a cap at the tube's critical pressure, exactly as upstream's
+> `MachineAirHandler` and `SafetyValveModule` do. The tube readout gains `modules=`, the item
+> is carried from the jar. Proven in game hosted (run 49861949534): a 9 bar module tube
+> survived at 4,698 mL while the same fill without the module exploded, an advanced one at
+> 24 bar settled at 19.541, and the sneak wrench detach dropped the module while keeping the
+> tube; the inverted SELFTEST fails at the module phase. Slices 1-5 stay green in the same
+> run. Not ported: the redstone threshold, the expansion card, the module GUI and the other
+> module types.
+
+## Next slice
+
+- **Family:** the pressure-gauge tube module and its readout: install it on a tube like the
+  safety valve, and it shows the tube's pressure - upstream's gauge module has a GUI, but the
+  basic half is the module item plus the pressure it reads, which the `modules=` bitmask and
+  `bar=` readout already expose.
+- **Gap line:** Gaps bullet "tube modules (pressure gauge, safety valve, regulator, gauges,
+  thermometers…)" - the safety valve is done; the gauge is the same shape (one item, one saved
+  side flag) without the explosion branch.
+- **Tier fit:** `machines` on a `deep` mod; the module GUI is the heavier half and stays out
+  unless the pin's menu surface is used.
+- **In-game assertion:** install the gauge on a tube, `/pneumaticcraft air` it to a known
+  pressure, and assert the module's side bit plus the tube's `bar` readout; the differential is
+  the same tube without the module (no module bit).
+
+## Slice 7 - the pressure-gauge tube module (0.2.6, 2026-12-16)
+
+Skills: superpowers/using-superpowers, test-driven-development, verification-before-completion; BeautifulRust/rust-best-practices
+
+Visual: headless (the harness launches --headless and takes no screenshots; it has no --offscreen launch or ctl screenshot step), no frames, no visual claim
+
+CI: backend=github (ROUTE_DECISION backend=github kind=full); single backend: no other backend tried
+
+Pin: `7ec3f5b46c2cd06bff377e8080bffef3e7edff19` + mixins `e59da9094f0c2fdda6c627fe9eff22dec6a906f0` (unchanged from slice 6; no recut).
+
+### Gate (log: `ports/_shared/evidence/pneumaticcraft/slice7-gate.log`)
+
+- Scoped goal = the tail `## Next slice` of the slice-6 section, verbatim: the pressure-gauge
+  tube module and its readout - install it on a tube like the safety valve; the basic half is
+  the module item plus the pressure it reads, which `modules=` and `bar=` already expose.
+- `python3 var/autopilot/licence-gate.py pneumaticcraft` ->
+  `pneumaticcraft: GPL-3.0-only  status=ported -> dispatchable`, exit **0**.
+- `python3 var/autopilot/dispatch-gate.py pneumaticcraft` ->
+  `pneumaticcraft: licence -> GPL-3.0-only: ok` and
+  `pneumaticcraft: registry -> OURS on main (status=ported): publish an Update, never an Add`,
+  exit **0**.
+- Merge state, checked before any PR action: PR **#2640** (`Update pneumaticcraft 0.2.5`) was
+  `OPEN` at the gate's first read and **MERGED at 18:32:37Z** two seconds later; `main`'s entry
+  newest version is **0.2.5** -> **0.2.6 is unused**.
+- Delivered package before this slice: **249,039 B**, `285631cd…ff349`, 0.2.5 (replaced by this
+  slice's).
+- Resume: respawned after a provider outage. The red run and the green full run below were
+  adopted from the previous session's record; nothing already verified was redone.
+
+### Per-part verdicts at the pin
+
+| Part | Verdict | Pin surface |
+|---|---|---|
+| the gauge level: `2.0 x bar`, clamped 0..15 | expressible | pure rule in `src/gauge.rs` |
+| the level answers only the module's own side | expressible | `gauge::signal` + `BlockPart::block_signal` |
+| a tube is a redstone signal source | expressible | `BlockPart::is_signal_source` |
+| install on a tube side / sneak-wrench detach | expressible | the slice-6 module paths, generalised to two module types |
+| neighbours re-notified only when the level changed | expressible | `level.update_neighbors` in the tube tick |
+| the module suppresses the dead-end vent | expressible | the tick's leak branch (`couldLeak`) - not asserted in game (see coverage) |
+| the module GUI (range, redstone bounds, expansion card) | not carried | needs the menu/upgrade systems |
+| the module renderer on the tube | not ported | no block entity renderer in this port |
+| the other module types (regulator, thermostat, air grate…) | not carried | separate families |
+
+Format: `machines`-shaped work on a `deep` mod (an item + a saved side flag + one tick/signal branch).
+
+### Upstream source analysis (recorded, clone deleted)
+
+`https://github.com/TeamPneumatic/pnc-repressurized`, branch `1.21`, commit
+`0206d0095c7a18e130f549629481e1cd084a51ba` (2026-12-06). Files read:
+`common/tubemodules/PressureGaugeModule.java`,
+`common/tubemodules/AbstractRedstoneEmittingModule.java`,
+`common/tubemodules/AbstractTubeModule.java`, `common/block/PressureTubeBlock.java`
+(`getSignal`, `isSignalSource`, `tryPlaceModule`),
+`common/block/entity/tube/PressureTubeBlockEntity.java` (`mayPlaceModule`, `setModule`).
+
+Behaviours extracted (not code copied):
+- `PressureGaugeModule` extends `AbstractRedstoneEmittingModule` with `lowerBound = 0` and
+  `higherBound = 7.5`; `getRedstone(pressure) = (int)((pressure - lower) / (higher - lower) * 15)`
+  - the jar's own tooltip states `Redstone = 2.0 x pressure(bar)`;
+- `setRedstone` clamps 0..15 and calls `updateNeighbors()` only when the level changed;
+- `PressureTubeBlock.getSignal`: for each face with a non-inline module,
+  `side.getOpposite() == face` -> the max of the modules' levels; `isSignalSource` is **true
+  for every tube**; `getDirectSignal` is not overridden;
+- `mayPlaceModule`: one module per side, side not wrench-closed, no inline conflict;
+  `tryPlaceModule` shrinks the stack outside creative;
+- `tickServer`: `couldLeak = false` when **any** module is present (or a side is closed), so a
+  module suppresses the dead-end vent.
+
+### What landed
+
+- `src/gauge.rs` (new, pure): `redstone(pressure)` (the 2.0 per bar level, clamped) and
+  `signal(sides, face, level)` (a module answers only its own side), plus `LOWER_BOUND` 0.0 and
+  `HIGHER_BOUND` 7.5. 4 tests.
+- `src/support.rs`: the `Module` enum (`SafetyValve`, `PressureGauge`) with its item id, saved
+  key and name; `KEY_GAUGE_SIDES`; the published signal table `GAUGE_SIGNALS` with its
+  `GaugeReading`/`GaugeKey` aliases and `publish_gauge`/`forget_gauge`/`gauge_at`;
+  `block_signal` and `is_signal_source` on the tube's `BlockPart`; the gauge branch in
+  `tube_tick` (publish the level, re-notify the neighbours only on a change); the
+  module-suppresses-the-vent condition; install/detach for both module types; `modules=` is
+  the union of the module sides. 2 tests.
+- `src/lib.rs`: `pub mod gauge;`.
+- Content: the `pneumaticcraft:pressure_gauge_module` item - its item definition, item model,
+  `gauge_module.png` texture, `horizon/item` declaration and creative-tab entry - reproduced by
+  `tools/assemble_content.py` (`MODULES`).
+- `horizon-mod.toml` + `Cargo.toml`: version 0.2.6.
+- `tools/e2e.sh`: phase M (see the harness changes).
+
+### Deviations (recorded)
+
+25. **The gauge signal is published through a process-global table** (`GAUGE_SIGNALS`, keyed by
+    dimension + position): `block_signal` is handed no block entity and no level handle, so the
+    tube's own tick writes the level and the hook reads it back; the entry is dropped when the
+    module is detached or the tube dismantled. Same class as `morered`'s published wire power.
+26. **No module renderer** on the tube (as deviation 23).
+27. **Not carried**: the module GUI (configurable range, redstone bounds, expansion card) - the
+    range stays upstream's default 0..7.5 bar.
+28. **The module item is not consumed on install** (deviation 20 now covers both module types).
+29. **`is_signal_source` answers true for every tube**, as upstream; a `direct` query keeps
+    vanilla's answer because upstream does not override `getDirectSignal`.
+
+`## Upstream defects fixed`: none found in this slice.
+
+### Harness changes
+
+- Phase M is new: install the gauge on a tube side, assert the `modules=` bit, feed 4 bar and
+  read the redstone wire beside the module (power 8), drop to 2 bar (power 4, strictly less),
+  empty it (0), read a no-module tube at 4 bar as the differential (modules=0, power 0), and
+  sneak-wrench detach (the tube stays, modules=0).
+- The SELFTEST inversion moved from L to M: it asserts the 4 bar gauge tube emitted **nothing**,
+  which must FAIL.
+
+### Red -> green (hosted, TDD)
+
+Red first, hosted: **run 49874120873** (ladder): `test result: FAILED. 55 passed; 3 failed` -
+`gauge::tests::{the_redstone_level_is_two_per_bar, the_redstone_level_is_clamped,
+only_the_gauge_side_gives_the_signal}` panicking `not yet implemented`, `EXIT:101` (the fourth
+gauge test, the range constants, passed because the constants existed).
+
+Failed attempts before green, each fixed:
+- **49877333468**: compile error `E0382: use of moved value: kind`, `EXIT:101`;
+- **49880820188**: clippy `-D warnings`: `type_complexity` on `GAUGE_SIGNALS`, `EXIT:101` -
+  fixed with the `GaugeReading`/`GaugeKey` aliases; its two e2e legs were already
+  `PASS`/`EXIT:0` and the selftest `FAIL`/`EXIT:1`;
+- **49887068968**: e2e default `FAIL: the detached module dropped nothing (1 -> 1)` - the detach
+  drop path was fixed.
+
+Green: **run 49889797808** (`test/github-actions-pneumaticcraft`, headSha
+`852930c5ac036550647612ceca3ce2bfa3d6aeb2`, conclusion **success**): **59 passed, 0 failed**,
+clippy `-D warnings` clean, e2e `PASS` + `EXIT:0`, selftest `FAIL` + `EXIT:1`.
+
+### Verified in game (GH Actions run 49889797808, `test/github-actions-pneumaticcraft` @ final bytes)
+
+| Step | Result |
+|---|---|
+| route | `ROUTE_DECISION backend=github kind=full` (the red ladder run routed `backend=github kind=ladder` after the Circle token probe failed: "circle token invalid/suspended -> GH (probe /me failed)") |
+| ladder fmt / unit / clippy | `EXIT:0`; **59 passed**; clippy `-D warnings` clean |
+| e2e default | `PASS: … and a pressure-gauge module emits redstone from its side, the wire tracking the tube's pressure (more at 4 bar than at 2 bar, none at 0), while the same tube without the module emits nothing` + `EXIT:0` |
+| e2e SELFTEST (inverted) | `FAIL: selftest: the gauge tube emitted power=8 (as expected)` + `EXIT:1` |
+| phase M | 4 bar: `modules=8`, wire power **8**; 2 bar: `bar=2.000`, power **4** (was 8); empty: power **0**; control tube at 4 bar: `modules=0`, power **0**; detach: `tube kept, modules=0` |
+| workflow | conclusion success |
+| gates | `check-e2e-logs.py pneumaticcraft --strict`, `check-slice.py pneumaticcraft --strict`, `check-skills.py --notes ports/pneumaticcraft --strict`, `check-skills.py --vision` (report + notes), `check-skills.py --ci` (report + notes), `verify-sdk-package.py pneumaticcraft` - all exit 0 (quoted in the slice report) |
+| screens | none: `--headless`, no `e2e-shots` artifact; no visual claim |
+
+### Package
+
+`pneumaticcraft.hmod` **267,508 B**, SHA-256
+`b6ab7adb64e7e4630ff3a4a9a52b619bb73931f8bbb39ff73331339ea851bda9`, version inside
+**0.2.6** at `7ec3f5b46c…`; two `cargo horizon-mod build` runs `cmp`-identical;
+`cargo horizon-mod check` exit 0 (`uses 421 items of the API … Made for 7ec3f5b`);
+`cargo horizon-mod fits pneumaticcraft.hmod --build 7ec3f5b` -> `7ec3f5b  made for`.
+
+### Coverage changes
+
+| Family | State |
+|---|---|
+| gauge install on a tube side (right-click) | `tested` - M0/M1 (`modules=8`) |
+| gauge detach (sneak wrench; the tube stays) | `tested` - M5 |
+| redstone level = 2.0 x pressure, clamped 0..15 | `tested` - unit tests + M1 (8 at 4 bar), M2 (4 at 2 bar) |
+| the signal answers only the module's own side | `tested` - unit test + M4 (control reads 0) |
+| the neighbours are re-notified when the level changes | `tested` - M2 (8 -> 4) |
+| an empty gauge tube emits 0 | `tested` - M3 |
+| a module suppresses the dead-end vent | `not asserted in game` - the M tube has no connection, so it never vents; the branch is glue with no unit test. Follow-up: one connected dead-end tube with and without a module |
+| the module GUI, range config, expansion card | `not ported` - deviation 27 |
+| the module renderer | `not ported` - deviation 26 |
+| other module types | `not carried` |
+
+### Changelog 0.2.6
+
+> **0.2.6 - the pressure-gauge tube module.** Right-click a tube side with the pressure gauge to
+> install it (sneak wrench detaches it, dropping it outside creative): the tube then emits a
+> redstone signal from that side, `2.0 x pressure(bar)` over upstream's default 0..7.5 bar range,
+> and re-notifies its neighbours only when the level changes. Every tube is a signal source, as
+> upstream. A module also suppresses the dead-end vent (`couldLeak`). Proven in game hosted
+> (run 49889797808): the wire beside a 4 bar gauge tube read 8, 4 at 2 bar, 0 when empty, and a
+> no-module tube at 4 bar read 0; the inverted SELFTEST fails at the gauge phase. Slices 1-6
+> stay green in the same run. Not ported: the module GUI, the configurable range and the
+> expansion card.
+
+## Next slice
+
+- **Family:** the regulator tube module (`pneumaticcraft:regulator_tube_module`) - the same
+  shape again (one item, one saved side flag, one tick branch), but it throttles the air a
+  tube sends out of its side to a configured pressure instead of only reading it.
+- **Gap line:** Gaps bullet "tube modules (pressure gauge, safety valve, regulator, gauges,
+  thermometers…)" - the safety valve and the gauge are done; the regulator is the next one
+  with a real server behaviour.
+- **Tier fit:** `machines` on a `deep` mod; the module GUI stays out, the throttling rule is
+  pure and unit-testable.
+- **In-game assertion:** a source tube above the regulator's threshold feeds a downstream tube
+  through it; assert the downstream `bar=` stops at the regulator's level while the upstream
+  keeps filling, with the same line without the regulator as the differential (downstream
+  passes the threshold); invert it in SELFTEST. Rider: the gauge's dead-end vent suppression
+  (a connected dead-end tube with and without a module).
+- **Also open:** the module renderer (no block entity renderer in this port) and the module
+  GUI (no menu surface used yet) remain unported halves.
