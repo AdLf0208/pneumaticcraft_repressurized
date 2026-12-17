@@ -1,8 +1,8 @@
-# PneumaticCraft: Repressurized — Horizon port, slices 1–2
+# PneumaticCraft: Repressurized — Horizon port
 
 A clean-room Rust port of **PneumaticCraft: Repressurized 8.2.24** for Minecraft 26.3 on Horizon,
-built against SDK nightly `0a875da91dbb0fdcb7ba8c42c11341aa229af51a` and horizon-mixins
-`e59da9094f0c2fdda6c627fe9eff22dec6a906f0` (mod API `0.2`).
+built against Horizon `7ec3f5b46c2cd06bff377e8080bffef3e7edff19` and horizon-mixins
+`e59da9094f0c2fdda6c627fe9eff22dec6a906f0` (mod API `0.2`, launcher 0.2.110).
 
 **Slice 1 — the FE ↔ air conversion pair:**
 
@@ -25,6 +25,15 @@ built against SDK nightly `0a875da91dbb0fdcb7ba8c42c11341aa229af51a` and horizon
 - A **dead-end tube vents** `(int)(pressure × 40) + 20` mL a tick; a tube in a run holds its air,
   and a closed ring of tubes conserves it exactly.
 
+**Later slices** add the pneumatic wrench (toggle a side closed, rotate a machine, sneak-dismantle),
+the overpressure explosion, and the tube modules carried so far: the **safety valve** (caps and
+vents above its threshold), the **pressure gauge** (emits redstone, 2.0 per bar), the
+**regulator** (an inline module that throttles a side to its redstone-configured threshold) and
+the **flow detector** (an inline module that counts the air sent through its side and emits
+`flow / 5` as redstone). Slice 10 adds the **tube junction**: one block entity with two independent
+air handlers, so two lines crossing in one block do not mix. Slice 11 adds the **manometer**: the
+handheld gauge that prints a block's name and, when it is an air handler, its pressure.
+
 See [`FINDINGS.md`](FINDINGS.md) for the upstream behaviour, [`CONTENT.md`](CONTENT.md) for what is
 carried from the jar, and [`notes.md`](notes.md) for the slice boundary, the deviations, the
 in-game evidence and the gap list.
@@ -32,7 +41,7 @@ in-game evidence and the gap list.
 ## Layout — one flat SDK package
 
 ```
-horizon-mod.toml   the only manifest and identity: id, version 0.2.1, api 0.2, side, capabilities,
+horizon-mod.toml   the only manifest and identity: id, version 0.2.9, api 0.2, side, capabilities,
                    and [native] game/horizon/mixins
 Cargo.toml         one crate; its only dependency is horizon-mod-api from .horizon/sdk/ (fetched,
                    never shipped)
@@ -45,6 +54,13 @@ src/runtime.rs     slice 1's pure pressure/FE/heat arithmetic — byte-identical
                    .hnmod port's file, with its 16 tests
 src/tubes.rs       slice 2's pure rules: volumes and tiers, the network's dispersion, the leak
                    predicate, the displayed connections — with its 10 tests
+src/wrench.rs      slice 4: upstream's rotate rule
+src/overpressure.rs slice 5: the danger-band draw and the critical explosion
+src/safety_valve.rs slice 6: the safety valve's threshold, hysteresis and cap
+src/gauge.rs       slice 7: the pressure gauge's redstone level
+src/regulator.rs   slice 8: the regulator's threshold, dispersion cap and inline rule
+src/flow.rs        slice 9: the flow detector's flow-to-redstone level and signal faces
+src/junction.rs    slice 10: the junction's axis, its two crossing channels and the wrench rotation
 assets/pneumaticcraft/   carried blockstates, models, textures, lang (upstream's own GPLv3 assets)
 data/                    the block declarations, the creative tab, the loot tables and the tags
 LICENSE, COPYING.LESSER  GPLv3 and upstream's API licence, inside the package
@@ -63,16 +79,17 @@ content copy are kept as evidence under
 rm -f Cargo.lock                       # a packed lock changes the artifact
 cargo horizon-mod build                # -> target/horizon-mod/pneumaticcraft.hmod
 cargo horizon-mod check pneumaticcraft.hmod
-cargo horizon-mod fits pneumaticcraft.hmod --build nightly
+cargo horizon-mod fits pneumaticcraft.hmod --build 7ec3f5b
 ```
 
-`cargo test` (36 tests: 16 in `runtime`, 10 in `tubes`, 10 in `support`) and
+`cargo test` and
 `cargo clippy --all-targets -- -D warnings` are the compile gate; `cargo horizon-mod build` packs,
-it does not compile. The in-game leg builds a game with the package and drives it with `horizon-ctl`
-through the campaign's wrapper:
+it does not compile. The in-game leg runs hosted on the author repo's
+`test/github-actions-pneumaticcraft` branch:
 
 ```sh
-ports/tools/launcher-game.sh run pneumaticcraft
+ports/tools/gh-slice.sh prepare pneumaticcraft
+ports/tools/gh-slice.sh dispatch pneumaticcraft --kind full
 ```
 
 ## Licence

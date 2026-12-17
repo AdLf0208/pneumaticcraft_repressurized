@@ -1441,3 +1441,844 @@ clippy `-D warnings` clean, e2e `PASS` + `EXIT:0`, selftest `FAIL` + `EXIT:1`.
   (a connected dead-end tube with and without a module).
 - **Also open:** the module renderer (no block entity renderer in this port) and the module
   GUI (no menu surface used yet) remain unported halves.
+
+## Slice 8 - the regulator tube module (0.2.7, 2026-12-17)
+
+Skills: superpowers/using-superpowers, writing-plans, test-driven-development, systematic-debugging, verification-before-completion; BeautifulRust/rust-best-practices
+
+Visual: headless (the harness launches --headless and takes no screenshots; it has no --offscreen launch or ctl screenshot step), no frames, no visual claim
+
+CI: backend=github (ROUTE_DECISION backend=github kind=full); single backend: no other backend tried
+
+Pin: `7ec3f5b46c2cd06bff377e8080bffef3e7edff19` + mixins `e59da9094f0c2fdda6c627fe9eff22dec6a906f0` (unchanged from slice 7; no recut).
+
+### Gate (log: `../_shared/evidence/pneumaticcraft/slice8-gate.log`)
+
+- Scoped goal = the tail `## Next slice` of the slice-7 section, verbatim: the regulator tube
+  module - the same shape again (one item, one saved side flag, one tick branch), but it throttles
+  the air a tube sends out of its side to a configured pressure.
+- `python3 var/autopilot/licence-gate.py pneumaticcraft` ->
+  `pneumaticcraft: GPL-3.0-only  status=ported -> dispatchable`, exit **0**.
+- `python3 var/autopilot/dispatch-gate.py pneumaticcraft` ->
+  `pneumaticcraft: licence -> GPL-3.0-only: ok` and
+  `pneumaticcraft: registry -> OURS on main (status=ported): publish an Update, never an Add`,
+  exit **0**.
+- Merge state, checked before any PR action:
+  `gh pr view 2678 -R horizon-rust/horizon-mods --json number,title,state,mergedAt,headRefName`
+  -> `{"headRefName":"submit/pneumaticcraft-0.2.6","mergedAt":null,"number":2678,"state":"OPEN","title":"Update pneumaticcraft 0.2.6"}`.
+  0.2.6 sits in that open PR, so **0.2.7 is unused**.
+- Delivered package before this slice: **267,508 B**, `b6ab7adb…bda9`, 0.2.6 (replaced by this
+  slice's).
+- Manifest re-measured: already `7ec3f5b46c…` + `e59da909…`; no recut for the pin. The version
+  moves 0.2.6 -> 0.2.7 only because this slice lands a product change.
+- Author repo: `AdLf0208/pneumaticcraft_repressurized` (resolved by `gh-slice.sh prepare`).
+- Resume: none; the slice started from the delivered 0.2.6 tree.
+
+### Per-part verdicts at the pin
+
+| Part | Verdict | Pin surface |
+|---|---|---|
+| the threshold: 4.9 bar at redstone 0, 0 at 15 | expressible | pure rule in `src/regulator.rs` |
+| the dispersion cap per side | expressible | pure rule; the tube tick's existing send loop |
+| the received redstone level | expressible | `BlockPart::neighbor_changed` gets `&mut dyn LevelTicksHost` -> `best_neighbor_signal(pos)` (the block-entity tick has no signal reads) |
+| the inline connection rule | expressible | the tube's own saved rules in `connected_handler`/`air_neighbour` |
+| install on a tube side / sneak-wrench detach | expressible | the slice-6/7 module paths, generalised to three module types |
+| one inline module per tube, not on a connected side | expressible | `mayPlaceModule`'s two extra tests at install |
+| the module GUI, expansion card, upgraded threshold | not carried | needs the menu/upgrade systems |
+| the module renderer on the tube | not ported | no block entity renderer in this port |
+
+Format: `machines`-shaped work on a `deep` mod (an item + a saved side flag + one tick branch + one
+signal read), no renderer, entity AI or dimension.
+
+### Upstream source analysis (recorded, clone deleted)
+
+`https://github.com/TeamPneumatic/pnc-repressurized`, branch `1.21`, commit
+`0206d0095c7a18e130f549629481e1cd084a51ba` (2026-12-06), cloned to
+`../_shared/upstream/pneumaticcraft` and deleted after these findings. Files read:
+`common/tubemodules/RegulatorModule.java`, `AbstractRedstoneReceivingModule.java`,
+`AbstractTubeModule.java`, `IInfluenceDispersing.java`, `common/capabilities/MachineAirHandler.java`
+(`disperseAir`), `common/block/PressureTubeBlock.java` (`getSignal`, `tryPlaceModule`),
+`common/block/entity/tube/PressureTubeBlockEntity.java` (`mayPlaceModule`, `setModule`,
+`canConnectPneumatic`).
+
+Behaviours extracted (not code copied):
+- the regulator is an **inline** module (`isInline()` true): one inline module per tube
+  (`inLineModuleDir`), and a tube with one connects only along that module's axis; a side with
+  any module refuses a connection unless that module is inline; a side with the inline module
+  accepts it.
+- threshold (not upgraded): `(DANGER_PRESSURE_TIER_ONE - 0.1) * (15 - redstone) / 15`, i.e.
+  4.9 bar at redstone 0 down to 0 at 15; the redstone level is the level's
+  `getBestNeighborSignal` at the tube, refreshed on a neighbour update.
+- `getMaxDispersion`: `(int)((threshold - neighbourPressure) * neighbourVolume)`, floored at 0;
+  `MachineAirHandler.disperseAir` sends `min(maxDispersion, shareTarget - neighbourAir)` and the
+  sender keeps everything it did not actually send.
+- `mayPlaceModule`: no inline module elsewhere, no module on the side, side not wrench-closed,
+  and for an inline module the side must not currently reach a neighbour.
+- `isInlineAndFocused` (GUI focus) and `onAirDispersion` (a no-op for the regulator) are the
+  remaining bits; the GUI is out of scope.
+
+### What landed
+
+- `src/regulator.rs` (new, pure): `threshold(redstone)`, `max_dispersion(threshold,
+  neighbour_pressure, neighbour_volume)` and `accepts_connection(closed, modules, inline, side)`,
+  plus `MAX_THRESHOLD` 4.9. 4 tests.
+- `src/support.rs`: `REGULATOR` id and `KEY_REGULATOR_SIDES`; `Module::Regulator` (with
+  `Module::ALL`); `TubeRules` (closed, modules, inline) applied to both ends of every connection
+  (tube tick, machine's air neighbour, readout, wrench's neighbour rule); the regulator install
+  tests (one inline module, not on a connected side); the per-side dispersion cap in `tube_tick`
+  with the held-back air returned to the tube; `REDSTONE_LEVELS` published by the tube block
+  part's `neighbor_changed` and read by the tick; 1 new test and the module round-trip extended.
+- `src/lib.rs`: `pub mod regulator;`.
+- Content: the `pneumaticcraft:regulator_tube_module` item - its item definition, item model,
+  `regulator.png` texture, `horizon/item` declaration and creative-tab entry - reproduced by
+  `tools/assemble_content.py` (`MODULES`; 66 carried files).
+- `horizon-mod.toml` + `Cargo.toml`: version 0.2.7; the manifest description gains the regulator.
+- `tools/e2e.sh`: phase N (see the harness changes).
+
+### Deviations (recorded)
+
+30. **The threshold's redstone level is published from `neighbor_changed`.** The block-entity
+    tick's host has no signal reads at the pin (`best_neighbor_signal` lives on
+    `LevelTicksHost`), so the block part records it in a process-global table and the tick reads
+    it back. A tube that loads beside an already-powered redstone source reads 0 until its next
+    neighbour update.
+31. **The module item is not consumed on install** (deviation 20 now covers all three types).
+32. **No module renderer** on the tube (as deviation 23).
+33. **One inline module per tube is modelled** by one saved side in `regulator_sides` (a second
+    regulator is refused); upstream keeps a single `inLineModuleDir`, the same rule.
+34. **Not carried:** the module GUI, the expansion card and the upgraded configurable threshold;
+    the regulator's range is upstream's default redstone gradient.
+35. **The regulator has no `onAirDispersion` behaviour** (upstream's is empty), so nothing is lost.
+
+`## Upstream defects fixed`: none found in this slice.
+
+### Fidelity note (not a deviation)
+
+A tube side carrying a non-inline module (safety valve, gauge) now refuses a pressure connection,
+and a tube with an inline module connects only along its axis - upstream's
+`canConnectPneumatic`. Earlier slices ignored modules in the connection test; the rule is one
+pure function now, applied to both ends.
+
+### Harness changes
+
+- Phase N is new: a source compressor, a regulator tube (module installed on its south side) and a
+  downstream gauge-carrying tube. With redstone 15 beside the regulator (threshold 0) the
+  downstream tube stays at 0 while the source reaches 13.571 bar; removing the redstone lets it
+  fill to exactly 4.900 bar, conserved at 190,000 mL; refilling the source raises it to 17.049 bar
+  while the downstream stays 4.900. The same line without the regulator reaches 8.299 bar
+  (differential). The rider pairs a connected dead end with and without a module (3,739 vs 1,641
+  mL after the same wait).
+- The SELFTEST inversion moved from M to N (it asserts the downstream tube passed 6 bar, which
+  must fail).
+
+### Red -> green (hosted, TDD)
+
+Red first, hosted: **run 49914493998** (branch `test/github-actions-pneumaticcraft`), ladder:
+`test result: FAILED. 59 passed; 4 failed; 0 ignored; 0 measured; 0 filtered out` - the four new
+`regulator::tests` panicking `not yet implemented: the regulator threshold` /
+`… the regulator's dispersion cap` / `… the inline connection rule`, `EXIT:101`
+(`../_shared/evidence/pneumaticcraft/repin-7ec3f5b/slice8-red-unit.log`). The 59 are the 0.2.6 baseline.
+
+Green: **run 49937630666** (`test/github-actions-pneumaticcraft`, conclusion **success**):
+**64 passed, 0 failed**, clippy `-D warnings` clean, fmt clean, e2e `PASS` + `EXIT:0`, selftest
+`FAIL` + `EXIT:1`.
+
+Failed attempts before it, each fixed:
+- **49911416823** - fmt red: `src/regulator.rs` was not rustfmt-formatted (`EXIT:1` at the fmt step);
+- **49924796632** - compile error `E0599: no method named volume found for struct Handler` (it is a
+  field, `handler.volume`);
+- **49933480019** - the module round-trip test expected a south connection beside a non-inline
+  module on south (wrong expectation: that side is refused), and the e2e read an unbound
+  `ND_AIR` (renamed to `NP_`);
+- **49934830993** - clippy `unused_mut` on the tube tick's first `air`, and the bare rider's vent
+  assertion was read at 100 ticks (2,547 mL) instead of 200.
+
+### Verified in game (GH Actions run 49937630666, `test/github-actions-pneumaticcraft` @ final bytes)
+
+| Step | Result |
+|---|---|
+| route | `ROUTE_DECISION backend=github kind=full` (GH core 94 % at dispatch) |
+| ladder fmt / unit / clippy | `EXIT:0`; **64 passed**; clippy `-D warnings` clean |
+| e2e default | `PASS: … and a regulator module holds a downstream tube at its 4.9 bar threshold (0 with redstone 15) while the source keeps filling, the same line without it passing the threshold, and a module suppresses a connected dead end's vent` + `EXIT:0` |
+| e2e SELFTEST (inverted) | `FAIL: selftest: the downstream tube stopped at 4.900 bar (as expected)` + `EXIT:1` |
+| phase N | redstone 15: source 13.571 bar, downstream 0.000; redstone removed: downstream 4.900, source 12.172, conserved 190,000 mL; refill: source 17.049, downstream 4.900; no-regulator line 8.299 bar; dead end 3,739 mL with a module, 1,641 without |
+| workflow | conclusion success |
+| gates | `check-e2e-logs.py pneumaticcraft pneumaticcraft-e2e --strict` (23/23), `check-slice.py pneumaticcraft --strict`, `check-skills.py --notes ports/pneumaticcraft --strict`, `check-skills.py --vision` (report + notes), `check-skills.py --ci` (report + notes), `verify-sdk-package.py pneumaticcraft` (1/1) - all exit 0 (quoted in the slice report) |
+| screens | none: `--headless`, no `e2e-shots` artifact; no visual claim |
+
+### Package
+
+`pneumaticcraft.hmod` **274,155 B**, SHA-256
+`caf5990aa5816fdc8be22b30884de0299045e7517fea5dd78a7f70d4293b9537`, version inside **0.2.7** at
+`7ec3f5b46c…`; two `cargo horizon-mod build` runs `cmp`-identical;
+`cargo horizon-mod check` exit 0 (`uses 493 items of the API … Made for 7ec3f5b`);
+`cargo horizon-mod fits pneumaticcraft.hmod --build 7ec3f5b` -> `7ec3f5b  made for`.
+
+### Coverage changes
+
+| Family | State |
+|---|---|
+| regulator install on a tube side (right-click) | `tested` - e2e N0 (`modules=8`) |
+| the threshold from redstone (4.9 -> 0) | `tested` - unit tests + e2e N (0 bar at redstone 15) |
+| the dispersion cap: downstream stops at 4.9 bar | `tested` - unit tests + e2e N (4.900, 8.299 without it) |
+| the sender keeps the air it could not send | `tested` - e2e N (190,000 mL conserved) |
+| the inline connection rule | `tested` - unit test; the regulator tube connects only along its axis in e2e N |
+| a module suppresses a connected dead end's vent | `tested` - e2e N rider (3,739 vs 1,641 mL) |
+| the module GUI, range config, expansion card | `not ported` - deviation 34 |
+| the module renderer | `not ported` - deviation 32 |
+| the other module types | `not carried` |
+
+### Changelog 0.2.7
+
+> **0.2.7 - the regulator tube module.** Right-click a tube side with the regulator to install it
+> (sneak wrench detaches it, dropping it outside creative): it is an inline module that caps what
+> the tube sends through its side so the neighbour stops at its threshold - 4.9 bar with no
+> redstone, falling to 0 at redstone 15 - while the source keeps filling. A tube with an inline
+> module connects only along that axis, and a module also suppresses the dead-end vent. Proven in
+> game hosted (run 49937630666): the downstream tube read 0.000 bar with redstone 15, settled at
+> exactly 4.900 bar with 190,000 mL conserved once it was removed, and stayed there while the
+> source rose to 17.049 bar; the same line without the regulator reached 8.299 bar, and a module
+> kept a connected dead end at 3,739 mL against 1,641 without. The inverted SELFTEST fails at the
+> regulator phase. Slices 1-7 stay green in the same run. Not ported: the module GUI, the
+> expansion card and the configurable upgraded threshold.
+
+## Next slice
+
+- **Family:** the flow-detector tube module (`pneumaticcraft:flow_detector_module`): the same
+  install/detach shape, but it reads how much air passed through the tube and emits redstone from
+  its side, with the threshold the tube's flow, not its pressure.
+- **Gap line:** Gaps bullet "tube modules (pressure gauge, safety valve, regulator, gauges,
+  thermometers…)" - the safety valve, gauge and regulator are done; the flow detector is the next
+  one with a real server behaviour that the pin expresses (the tube tick already knows the air it
+  sent this tick).
+- **Tier fit:** `machines` on a `deep` mod - one item, one saved side flag, one tick/redstone
+  branch; its rule (flow -> redstone level) is pure and unit-testable, and the GUI stays out.
+- **In-game assertion:** a compressor feeding a tube with the flow detector installed emits
+  redstone on its side while air is moving, the wire level falling when the flow stops (the
+  upstream machine's FE removed), with the same tube without the module as the differential and
+  the inverted SELFTEST.
+
+## Slice 9 - the flow-detector tube module (0.2.8, 2026-12-17)
+
+Skills: superpowers/using-superpowers, writing-plans, test-driven-development, systematic-debugging, verification-before-completion; BeautifulRust/rust-best-practices
+
+Visual: headless (the harness launches --headless and takes no screenshots; it has no --offscreen launch or ctl screenshot step), no frames, no visual claim
+
+CI: backend=github (ROUTE_DECISION backend=github kind=full); single backend: no other backend tried
+
+Pin: `7ec3f5b46c2cd06bff377e8080bffef3e7edff19` + mixins `e59da9094f0c2fdda6c627fe9eff22dec6a906f0` (unchanged from slice 8; no recut).
+
+### Gate (log: `../_shared/evidence/pneumaticcraft/repin-7ec3f5b/slice9-gate.log`)
+
+- Scoped goal = the tail `## Next slice` of the slice-8 section, verbatim: the flow-detector tube
+  module - the same install/detach shape, but it reads how much air passed through the tube and
+  emits redstone from its side, with the threshold the tube's flow, not its pressure.
+- `python3 var/autopilot/licence-gate.py pneumaticcraft` ->
+  `pneumaticcraft: GPL-3.0-only  status=ported -> dispatchable`, exit **0**.
+- `python3 var/autopilot/dispatch-gate.py pneumaticcraft` ->
+  `pneumaticcraft: licence -> GPL-3.0-only: ok` and
+  `pneumaticcraft: registry -> OURS on main (status=ported): publish an Update, never an Add`,
+  exit **0**.
+- Merge state, checked before any PR action:
+  `gh pr view 2678 -R horizon-rust/horizon-mods --json number,title,state,mergedAt,headRefName`
+  -> `{"headRefName":"submit/pneumaticcraft-0.2.6","mergedAt":null,"number":2678,"state":"OPEN","title":"Update pneumaticcraft 0.2.7"}`.
+  0.2.6 and 0.2.7 sit in that open PR, so **0.2.8 is unused**; `main`'s newest entry is 0.2.5.
+- Delivered package before this slice: **274,155 B**, `caf5990a…9537`, 0.2.7 (replaced by this
+  slice's).
+- Manifest re-measured: already `7ec3f5b46c…` + `e59da909…`; no recut for the pin. The version
+  moves 0.2.7 -> 0.2.8 only because this slice lands a product change.
+- Author repo: `AdLf0208/pneumaticcraft_repressurized` (resolved by `gh-slice.sh prepare`).
+
+### Per-part verdicts at the pin
+
+| Part | Verdict | Pin surface |
+|---|---|---|
+| the level: `flow / 5`, clamped 0..15 | expressible | pure rule in `src/flow.rs` |
+| the count: the air the tube actually sent through the module's side | expressible | the tube tick's send loop (`allowed` per link) |
+| no cap on dispersion (unlike the regulator) | expressible | the tick caps only `regulator_sides` |
+| an inline module answers every face but its opposite | expressible | `flow::signal` + `BlockPart::block_signal` |
+| install on a tube side / sneak-wrench detach | expressible | the slice-6/7/8 module paths, generalised to four module types |
+| neighbours re-notified only when the level changed | expressible | `level.update_neighbors` in the tube tick |
+| the inline module's connection axis, one per tube | expressible | the slice-8 `TubeRules` (the union of the two inline kinds) |
+| the module's rotation animation and renderer | not ported | client halves; no block entity renderer |
+| the module GUI | not carried | needs the menu system |
+
+Format: `machines`-shaped work on a `deep` mod (an item + a saved side flag + one tick/redstone
+branch), no renderer, entity AI or dimension.
+
+### Upstream source analysis (recorded, clone deleted)
+
+`https://github.com/TeamPneumatic/pnc-repressurized`, branch `1.21`, commit
+`0206d0095c7a18e130f549629481e1cd084a51ba` (2026-12-06), cloned to
+`../_shared/upstream/pneumaticcraft` and deleted after these findings. Files read:
+`common/tubemodules/FlowDetectorModule.java`, `AbstractRedstoneEmittingModule.java`,
+`IInfluenceDispersing.java`, `common/capabilities/MachineAirHandler.java` (`disperseAir`,
+`handleAirLeak`, `onAirDispersion`), `common/block/PressureTubeBlock.java` (`getSignal`),
+`common/block/entity/tube/PressureTubeBlockEntity.java` (`tickServer`, `onAirDispersion`,
+`getMaxDispersion`, `mayPlaceModule`, `canConnectPneumatic`).
+
+Behaviours extracted (not code copied):
+- the flow detector is an **inline** module and an `IInfluenceDispersing`: the tube's handler
+  calls `onAirDispersion(amount)` for the air it actually disperses through that side
+  (`flow += amount`), and `getMaxDispersion` is `Integer.MAX_VALUE` - it never caps;
+- `tickServer`: `setRedstone(flow / 5)` (integer division, clamped by
+  `AbstractRedstoneEmittingModule.setRedstone` to 0..15, which calls `updateNeighbors` only
+  when the level changed), then `oldFlow = flow; flow = 0;`
+- the leak branch also reports its air to the module on the leaking side, but a tube with any
+  module never leaks (`couldLeak` false), so a detector counts dispersion only;
+- `getSignal`: an inline module answers when `face != side`, i.e. every query face except the
+  one opposite the module's own side (the hook's `face` is Java's `side.getOpposite()`);
+- `mayPlaceModule` for an inline module: no inline module already, side free and not closed,
+  and the side not currently connected; `canConnectPneumatic` then confines the connections to
+  the inline module's axis.
+
+### What landed
+
+- `src/flow.rs` (new, pure): `redstone(flow)` (the flow/5 level, clamped) and
+  `signal(sides, face, level)` (the inline face rule), 3 tests.
+- `src/support.rs`: `FLOW_DETECTOR` id and `KEY_FLOW_DETECTOR_SIDES`; `Module::FlowDetector`
+  (with `Module::ALL` of 4 and `Module::is_inline`); the published table generalised from the
+  gauge pair to `ModuleReadings { gauge, flow }` of `ModuleReading { sides, level }`
+  (`MODULE_SIGNALS`, `publish_signals`/`forget_module`/`forget_signals`/`signals_at`);
+  `block_signal` takes the max of the gauge and flow rules; the tube tick accumulates the air
+  it sends through a detector side and publishes `flow::redstone(flow)`; `TubeRules.inline` is
+  the union of the regulator and detector sides; install refuses a second inline module and a
+  connected side for either inline kind; the flow detector is in `module_sides` (readout and
+  vent suppression). The saved compound test covers the fourth module type and the published
+  readings test was rewritten for the two families.
+- `src/lib.rs`: `pub mod flow;`.
+- Content: the `pneumaticcraft:flow_detector_module` item - its item definition, item model,
+  `flow_detector.png` texture, `horizon/item` declaration and creative-tab entry - reproduced
+  by `tools/assemble_content.py` (`MODULES`; 70 carried files).
+- `horizon-mod.toml` + `Cargo.toml`: version 0.2.8; the manifest description gains the flow
+  detector.
+- `tools/e2e.sh`: phase O (see the harness changes).
+
+### Deviations (recorded)
+
+36. **The flow count is not saved.** Upstream keeps `flow`/`oldFlow` on the module (the latter
+    for the GUI); this port counts per tick and publishes the level in `MODULE_SIGNALS`, a
+    process-global table - the same class as deviation 25, and a reload starts at 0.
+37. **No module renderer** (as deviation 23/32): the rotating fan is a client half.
+38. **Not carried:** the module GUI.
+39. **The module item is not consumed on install** (deviation 20 now covers all four types).
+40. **One inline module per tube** is modelled by the union of `regulator_sides` and
+    `flow_detector_sides` (upstream's single `inLineModuleDir`).
+
+`## Upstream defects fixed`: none found in this slice.
+
+### Harness changes
+
+- Phase O is new: a compressor (2 bar, FE full), a detector tube (module on south), a bare
+  downstream tube (a dead end, so it vents and the flow keeps running) and a redstone wire
+  beside the tube on the perpendicular east side. It asserts `modules=8`, the wire lit while
+  air moves, the wire back at 0 after the FE is removed and the network drains, and the same
+  line without the module as the differential (wire 0).
+- The SELFTEST inversion moved from N to O (it asserts the detector tube did not light its
+  wire, which must fail). Phase N's assertions now run in both legs.
+
+### Red -> green (hosted, TDD)
+
+Red first, hosted: **run 49947253127** (branch `test/github-actions-pneumaticcraft`), ladder:
+`test result: FAILED. 64 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out` - the three
+new `flow::tests` panicking `not yet implemented: the flow-detector redstone level` /
+`… the inline module's signal faces`, `EXIT:101`
+(`../_shared/evidence/pneumaticcraft/repin-7ec3f5b/slice9-red-unit.log`). The 64 are the 0.2.7
+baseline.
+
+Green: **run 49952364675** (`test/github-actions-pneumaticcraft`, headSha
+`379ebda6b024bcd61f65b90d07a2ead22811f1f7`, conclusion **success**): **67 passed, 0 failed**,
+clippy `-D warnings` clean, fmt clean, e2e `PASS` + `EXIT:0`, selftest `FAIL` + `EXIT:1`.
+
+### Verified in game (GH Actions run 49952364675, `test/github-actions-pneumaticcraft` @ final bytes)
+
+| Step | Result |
+|---|---|
+| route | `ROUTE_DECISION backend=github kind=full` (the red ladder run routed `backend=github kind=ladder`; GH core 99 % at the full dispatch) |
+| ladder fmt / unit / clippy | `EXIT:0`; **67 passed**; clippy `-D warnings` clean |
+| e2e default | `PASS: … and a flow-detector module lights the wire beside its tube while air moves through its side, the wire falling back to 0 once the machine's FE is removed, while the same tube without the module emits nothing` + `EXIT:0` |
+| e2e SELFTEST (inverted) | `FAIL: selftest: the flow-detector tube lit its wire at power=15 (as expected)` + `EXIT:1` |
+| phase O | detector tube `modules=8`, wire power **15** while air moves (bar 1.664); after the FE was removed and 900 ticks: wire power **0**; no-module control: `modules=0`, wire power **0** |
+| workflow | conclusion success |
+| gates | `check-slice.py pneumaticcraft --strict`, `check-e2e-logs.py pneumaticcraft pneumaticcraft-e2e --strict`, `check-skills.py --notes ports/pneumaticcraft --strict`, `check-skills.py --vision` (report + notes), `check-skills.py --ci` (report + notes), `verify-sdk-package.py pneumaticcraft` - all exit 0 (quoted in the slice report) |
+| screens | none: `--headless`, no `e2e-shots` artifact; no visual claim |
+
+### Package
+
+`pneumaticcraft.hmod` **279,525 B**, SHA-256
+`ea90a8b0bff63972dea9b9f7511568da00792f09e06e9f242cd7491878efbdf7`, version inside **0.2.8** at
+`7ec3f5b46c…`; two `cargo horizon-mod build` runs `cmp`-identical;
+`cargo horizon-mod check` exit 0 (`uses 439 items of the API … Made for 7ec3f5b`);
+`cargo horizon-mod fits pneumaticcraft.hmod --build 7ec3f5b` -> `7ec3f5b  made for`.
+(The delivered package carries the port's updated README, which the hosted branch does not
+copy - `gh-slice.sh prepare` ships only manifests, `src/`, `assets/`, `data/`, `tools/` and
+`.cargo/`; the README has no runtime effect. No `Cargo.lock` is packed.)
+
+### Coverage changes
+
+| Family | State |
+|---|---|
+| flow detector install on a tube side (right-click) | `tested` - e2e O0 (`modules=8`) |
+| redstone level = flow / 5, clamped 0..15 | `tested` - unit tests + e2e O1 (wire 15 while air moves) |
+| the count is the air sent through the module's side | `tested` - e2e O1/O2 (the wire follows the flow) |
+| no dispersion cap (the air does flow through it) | `tested` - e2e O1 (power 15 needs at least 75 mL a tick) |
+| the inline module answers every face but its opposite | `tested` - unit test + e2e O1 (wire on a perpendicular side) |
+| the level falls when the flow stops | `tested` - e2e O2 (15 -> 0) |
+| the differential without the module | `tested` - e2e O3 (wire 0) |
+| detach (sneak wrench) | `tested` - the same generic path as M5/N; not re-asserted in O |
+| the module's rotation animation and renderer | `not ported` - deviation 37 |
+| the module GUI | `not carried` - deviation 38 |
+| the other module types | `not carried` |
+
+### Changelog 0.2.8
+
+> **0.2.8 - the flow-detector tube module.** Right-click a tube side with the flow detector to
+> install it (sneak wrench detaches it, dropping it outside creative): an inline module that
+> counts the air the tube sends through its side and emits `flow / 5` as redstone from its
+> faces (every face but the one opposite it), re-notifying the neighbours only when the level
+> changes, and it never caps the flow. Proven in game hosted (run 49952364675): the wire beside
+> a fed detector tube read 15 while air moved, fell to 0 once the machine's FE was removed and
+> the network drained, and the same line without the module read 0. The inverted SELFTEST fails
+> at the flow-detector phase. Slices 1-8 stay green in the same run. Not ported: the module
+> GUI and its rotating renderer.
+
+## Next slice
+
+- **Family:** the tube junction (`pneumaticcraft:tube_junction`): one block entity holding two
+  independent crossing channels, so a north-south line and a west-east line pass through one
+  block without mixing.
+- **Gap line:** the Gaps bullet's own words - "`tube_junction` (one block entity with two
+  independent crossing channels; not in slice 2)".
+- **Tier fit:** `machines` on a `deep` mod: one carried block + item, one block entity with two
+  saved channel pairs and the tube tick's dispersion applied per channel; no renderer needed
+  (the block state shows the four arms).
+- **In-game assertion:** fill the north arm of a junction to 2 bar and assert the east arm
+  stays 0 (and the reverse), while a plain tube at the same position mixes the two axes to 1
+  bar each - the differential; invert it in SELFTEST.
+- **Also open:** the module renderer and GUI halves; the thermostat/air-grate/logistics
+  modules are networked or entity-moving families.
+
+## Slice 10 - the tube junction (0.2.9, 2026-12-17)
+
+Skills: superpowers/using-superpowers, writing-plans, test-driven-development, systematic-debugging, verification-before-completion; BeautifulRust/rust-best-practices
+
+Visual: headless (the harness launches --headless and takes no screenshots; it has no --offscreen launch or ctl screenshot step), no frames, no visual claim
+
+CI: backend=github (ROUTE_DECISION backend=github kind=full); single backend: no other backend tried
+
+Pin: `7ec3f5b46c2cd06bff377e8080bffef3e7edff19` + mixins `e59da9094f0c2fdda6c627fe9eff22dec6a906f0` (unchanged from slice 9; no recut).
+
+### Gate (log: `../_shared/evidence/pneumaticcraft/repin-7ec3f5b/slice10-gate.log`)
+
+- Scoped goal = the tail `## Next slice` of the slice-9 section, verbatim: the tube junction -
+  one block entity holding two independent crossing channels, so a north-south line and a
+  west-east line pass through one block without mixing.
+- `python3 var/autopilot/licence-gate.py pneumaticcraft` ->
+  `pneumaticcraft: GPL-3.0-only  status=ported -> dispatchable`, exit **0**.
+- `python3 var/autopilot/dispatch-gate.py pneumaticcraft` ->
+  `pneumaticcraft: licence -> GPL-3.0-only: ok` and
+  `pneumaticcraft: registry -> OURS on main (status=ported): publish an Update, never an Add`,
+  exit **0**.
+- Merge state, checked before any PR action: PR **#2678** was
+  `{"headRefName":"submit/pneumaticcraft-0.2.6","mergedAt":null,"number":2678,"state":"OPEN","title":"Update pneumaticcraft 0.2.8"}`
+  and `main`'s entry newest version is **0.2.5**, so **0.2.9 is unused** (0.2.6-0.2.8 sit in
+  that open PR).
+- Manifest re-measured: already `7ec3f5b46c…` + `e59da909…`; no recut for the pin. The version
+  moves 0.2.8 -> 0.2.9 only because this slice lands a product change.
+- Delivered package before this slice: **279,525 B**, `ea90a8b0…bdf7`, 0.2.8 (replaced by this
+  slice's).
+- Author repo: `AdLf0208/pneumaticcraft_repressurized` (resolved by `gh-slice.sh prepare`).
+- Resume: none; the slice started from the delivered 0.2.8 tree.
+
+### Per-part verdicts at the pin
+
+| Part | Verdict | Pin surface |
+|---|---|---|
+| the axis: one direction that never connects | expressible | pure rule in `src/junction.rs` |
+| two handlers, one per crossing axis | expressible | pure channel rule + two saved airs |
+| per-channel dispersion | expressible | the tube tick's `disperse_to_lower`, once per channel |
+| per-channel overpressure | expressible | the existing `overpressure_check`, one `prev_air` per channel |
+| the junction's block state (`axis` x/y/z) | expressible | the block declaration's `state_properties` |
+| placement axis from the clicked face | expressible | `BlockPart::state_for_placement` (`PlacementContext.face`, `LevelHost::state_with_property`) |
+| the wrench rotates the axis | expressible | the item part's existing click path |
+| the handler's cross voxel shape | not ported | full-cube outline from the template (the general voxel-shape gap) |
+| waterlogging | not ported | the general gap |
+| the junction's GUI/manometer item | not carried | the pressure-gauge item family |
+
+Format: `machines`-shaped work on a `deep` mod (one block + item, one block entity with two saved
+channel pairs, one tick with two dispersion passes), no renderer, entity AI or dimension.
+
+### Upstream source analysis (recorded, clone deleted)
+
+`https://github.com/TeamPneumatic/pnc-repressurized`, branch `1.21`, commit
+`0206d0095c7a18e130f549629481e1cd084a51ba` (2026-12-06), cloned to
+`../_shared/upstream/pneumaticcraft` and deleted after these findings. Files read:
+`common/block/TubeJunctionBlock.java`, `common/block/entity/tube/TubeJunctionBlockEntity.java`,
+`common/block/entity/AbstractAirHandlingBlockEntity.java`,
+`common/capabilities/MachineAirHandler.java` (`tick`, `disperseAir`, `handleAirLeak`),
+`common/block/entity/tube/PressureTubeBlockEntity.java` (`tickServer`), `common/registry/ModBlocks.java`
+(`TUBE_JUNCTION` registration).
+
+Behaviours extracted (not code copied):
+- the junction's block entity is an `AbstractAirHandlingBlockEntity` with `TIER_TWO` and 4,000 mL,
+  plus a second `MachineAirHandler(TIER_TWO, 4_000)` saved as `tube2`; both tick every tick
+  (`airHandlerMap.keySet().forEach(h -> h.tick(this))`), each with its own dispersion and
+  overpressure check;
+- `canConnectPneumatic(side)` is `side.getAxis() != AXIS`; `getAirHandler(dir)` answers the
+  second handler for `(X, Y)`, `(Y, Z)`, `(Z, X)` axis pairs and the main one otherwise;
+- the block's `AXIS` state defaults to `Y`, is set from the clicked face at placement
+  (`getStateForPlacement`) and rotates to the next axis on a plain wrench click
+  (`Axis.values()[(ordinal + 1) % 3]`, then `onBlockRotated` re-maps the faces, keeping each
+  handler's air);
+- no leak: nothing in the junction path calls `setSideLeaking` (the tube's own `tickServer` does),
+  so neither junction handler ever vents;
+- `AbstractAirHandlingBlockEntity.saveAdditional` writes the main handler under `AirHandler`,
+  and `TubeJunctionBlockEntity` adds `tube2`.
+
+### What landed
+
+- `src/junction.rs` (new, pure): `Axis` (`of_side`, `of_name`, `name`, `next`, `crossing_sides`),
+  `Channel` (`Main`/`Second`, `index`, `name`), `connects`, `channel`, `channel_axis`,
+  `handler_air`, plus `VOLUME` 4,000 and `DANGER_PRESSURE` 20.0. 4 tests.
+- `src/support.rs`: `JUNCTION`/`JUNCTION_TYPE`, `KEY_AIR2`, `KEY_PREV_AIR2`, `PROP_AXIS`;
+  `HandlerKind::Junction`; `OwnRules` (the connection rules of a machine, a tube or the
+  junction) so one `connected_handler` serves every handler, and a `Link` now carries the saved
+  key a send must write; `junction_axis`; `JunctionPart` (the tick) and `JunctionBlockPart`
+  (`state_for_placement`); `junction_tick` (one dispersion pass and one overpressure check per
+  channel, no vent); the readout gains `air2=`/`bar2=` for a junction; `/pneumaticcraft air`
+  clamps a junction at TIER_TWO's harness ceiling (main channel); the wrench rotates the
+  junction's axis; a junction's dismantle drops in creative too (upstream preserves every PNC
+  block entity). 1 new test and the saved-compound test extended.
+- `src/lib.rs`: `pub mod junction;`.
+- Content: the `pneumaticcraft:tube_junction` block + item - blockstate (axis variants),
+  Blockbench model, texture, item model, loot table, the `horizon/block` declaration
+  (`axis` enum x/y/z, default y, stone template) and the creative-tab entry - reproduced by
+  `tools/assemble_content.py` (77 carried files).
+- `horizon-mod.toml` + `Cargo.toml`: version 0.2.9; the manifest description gains the junction.
+- `tools/parse_info.py`: the optional `air2=`/`bar2=` fields.
+- `tools/e2e.sh`: phase P (see the harness changes).
+
+### Deviations (recorded)
+
+41. **The junction's shape is the full cube** of its template: upstream's cross voxel shape is
+    not carried (the general voxel-shape gap), so it collides and is targeted as a full block.
+42. **Waterlogging is not ported** (the general gap).
+43. **The two handlers tick in a fixed order** (main, then second), where upstream iterates an
+    `IdentityHashMap`. The two channels have disjoint faces, so no observable difference.
+44. **The junction's item carries no air components**: the loot table's `copy_components` is
+    removed as in every other carried loot table; a wrench dismantle still carries the saved
+    compound as vanilla `minecraft:block_entity_data`.
+45. **`/pneumaticcraft air` sets the main channel only** (the command has no side argument);
+    the readout prints both channels.
+46. **Not carried:** the junction's GUI/manometer readout (the pressure-gauge item family).
+
+`## Upstream defects fixed`: none found in this slice.
+
+### The bug this slice found in game (worth more than the slice)
+
+**A queued handler write must name the saved key it targets.** The send queue wrote
+`KEY_AIR` unconditionally, so air dispersed into a junction's **second** handler landed in its
+first: the hosted run read `air=5714 air2=0` where the north arm had been filled, and the east
+compressor had received it (`air=14283`). It was invisible to every unit test - the pure rules
+were right, the glue wrote the wrong key. `Pending::Send` and `Link` now carry the key
+(`channel_key`), and the e2e assertion that caught it is P1.
+
+### Harness changes
+
+- Phase P is new: a junction between two compressors - filling the north arm (the z channel)
+  leaves the x channel at 0, and the reverse fill leaves the z channel at 0; a plain tube at
+  the same spot mixes the two axes (the differential); a plain wrench click rotates the axis
+  (links fall to 1), placing against a stone's east face gives `axis=x`, and a creative
+  sneak-dismantle drops the junction.
+- The SELFTEST inversion moved from O to P (it asserts the north fill reached the main
+  channel, which must fail; the line carries the hosted leg's `(selftest, must fail)` marker).
+- `pick_up` now uses the server's `/tp` (a `ctl tp` over a distance is rubber-banded, "moved
+  wrongly") and never teleports into the dropped block's own cell; the P wrench click does too.
+
+### Red -> green (hosted, TDD)
+
+Red first, hosted: **run 49978673634** (branch `test/github-actions-pneumaticcraft`), ladder
+`unit.log`:
+
+```
+thread 'junction::tests::a_side_reaches_only_its_channel_s_air' panicked at src/junction.rs:141:5:
+not yet implemented: the air a side reaches
+thread 'junction::tests::each_crossing_channel_owns_one_axis' panicked at src/junction.rs:123:5:
+not yet implemented: the handler a side reaches
+thread 'junction::tests::the_junction_connects_on_every_side_but_its_axis' panicked at src/junction.rs:116:5:
+not yet implemented: the junction's connection rule
+thread 'junction::tests::the_wrench_rotates_the_axis_through_three' panicked at src/junction.rs:71:9:
+not yet implemented: the wrench's rotation
+test result: FAILED. 67 passed; 4 failed; 0 ignored; 0 measured; 0 filtered out
+EXIT:101
+```
+
+(`slice10-red-unit.log`.) The 67 are the 0.2.8 baseline.
+
+Green: **run 50025499312** (`test/github-actions-pneumaticcraft`, conclusion **success**):
+**71 passed, 0 failed**, fmt clean, clippy `-D warnings` clean, e2e `PASS` + `EXIT:0`, selftest
+`FAIL` + `EXIT:1`.
+
+Earlier runs this slice, each fixed: 49969295849 (fmt red - an unformatted import edit);
+49971397944 (`todo!()` in a `const fn` does not compile: E0015); 49977945301
+(`E0382: borrow of moved value: saved` in the new junction tick - the compare now happens
+before the move); 49985846395 (e2e L4 pickup flake, then an apt 403, then the M install-click
+flake); 49994819136 (the channel-key bug above, then the same two flakes); 50012795117
+(L4 pickup flake); 50016593740 (default leg fully green, but the inverted leg's failure line
+lacked the workflow's SELFTEST marker).
+
+### Verified in game (GH Actions run 50025499312, `test/github-actions-pneumaticcraft` @ final bytes)
+
+| Step | Result |
+|---|---|
+| route | `ROUTE_DECISION backend=github kind=full run=50025499312` (`ROUTE_RATIONALE=github primary (pipeline order: 1 GitHub Actions, 2 Cloudflare Builds, 3 CircleCI; GH core 90%)`) |
+| ladder fmt / unit / clippy | `EXIT:0`; **71 passed**; clippy `-D warnings` clean |
+| e2e default | `PASS: … and a tube junction keeps its crossing channels apart (the north fill never reaches the east channel, and the reverse), while a plain tube at the same spot mixes them, and the wrench rotates the junction's axis` + `EXIT:0` |
+| e2e SELFTEST (inverted) | `FAIL: selftest: the junction kept its crossing channels apart (main air=0) (selftest, must fail)` + `EXIT:1` |
+| phase P | north fill: junction `air=0 (x) air2=5714 bar2=1.429 (z)`, east compressor `air=0`; east fill: `air=5714 bar=1.429 (x) air2=0 (z)`; plain tube: `air=952 bar=0.952`, east compressor `air=9518` (mixed); wrench: `axis=y -> z, links=1`; creative dismantle: dropped `1 -> 2`; placement against an east face: `axis=x` |
+| workflow | conclusion success |
+| gates | `check-slice.py pneumaticcraft --strict`, `check-e2e-logs.py pneumaticcraft pneumaticcraft-e2e --strict` (29/29), `check-skills.py --notes ports/pneumaticcraft --strict`, `check-skills.py --vision` (report + notes), `check-skills.py --ci` (report + notes), `verify-sdk-package.py pneumaticcraft` (1/1) - all exit 0 (quoted in the slice report) |
+| screens | none: `--headless`, no `e2e-shots` artifact; no visual claim |
+
+### Package
+
+`pneumaticcraft.hmod` **290,493 B**, SHA-256
+`dfce00438f26d22585afc56932bf53c165a7572863fc702025cfaae1af9f61b9`, version inside **0.2.9** at
+`7ec3f5b46c…`; two `cargo horizon-mod build` runs `cmp`-identical;
+`cargo horizon-mod check` exit 0; `cargo horizon-mod fits pneumaticcraft.hmod --build 7ec3f5b`
+-> `7ec3f5b  made for`; `verify-sdk-package.py` 1/1.
+
+### Coverage changes
+
+| Family | State |
+|---|---|
+| `tube_junction` block + item, placement, loot | `tested` - e2e P0/P6 (axis property), P6 (placement), item given |
+| two independent crossing channels | `tested` - e2e P1 (north fill: x 0, z 1.429 bar), P2 (east fill: x 1.429, z 0) |
+| the plain tube differential (one handler mixes) | `tested` - e2e P3 (east compressor 9,518 mL) |
+| per-channel overpressure check | `not asserted in game` - the unit tests cover the overpressure rule; the junction runs the same `overpressure_check` per channel |
+| no vent on either junction channel | `not asserted in game` - upstream never sets a leak dir; the P junction has 2 connections, so it would not vent anyway |
+| the wrench rotates the axis | `tested` - e2e P4 (`axis=y -> z`, links 2 -> 1) |
+| placement axis from the clicked face | `tested` - e2e P6 (`axis=x` against an east face) |
+| creative sneak-dismantle drops the junction | `tested` - e2e P5 (1 -> 2) |
+| the cross voxel shape, waterlogging | `not ported` - deviations 41/42 |
+| the junction GUI / manometer item | `not carried` - deviation 46 |
+
+### Changelog 0.2.9
+
+> **0.2.9 - the tube junction.** A new block, `pneumaticcraft:tube_junction`: one block entity
+> holding two independent air handlers, so a north-south line and a west-east line cross in one
+> block without mixing. Its `axis` state is the one direction no side connects through (set from
+> the clicked face at placement, rotated by the wrench), each crossing channel disperses and
+> runs its own overpressure check, and neither vents. Proven in game hosted (run 50025499312):
+> filling the north arm left the x channel at 0 while the z channel settled at 1.429 bar, the
+> reverse fill left the z channel at 0, and a plain tube at the same spot mixed the two axes
+> instead; the wrench rotated the axis and a creative dismantle dropped the item. The inverted
+> SELFTEST fails at the junction phase. Slices 1-9 stay green in the same run. Not ported: the
+> cross voxel shape, waterlogging and the junction GUI.
+
+## Next slice
+
+- **Family:** the pressure-gauge/manometer item (`pneumaticcraft:pressure_gauge`, the handheld
+  gauge): right-click a tube or machine to read its pressure, the two machines and the tubes
+  this port ships already answering.
+- **Gap line:** Gaps bullet "**Menus/screens**, the pressure gauge/manometer item, the GUI
+  redstone modes" - the item, not the GUI.
+- **Tier fit:** `logic` surface on a `deep` mod - one carried item, one `use_item_on` hook and
+  a readout, no block entity or menu; re-derive its upstream behaviour from the jar first
+  (the item's `IManoMeasurable` path), since this proposal only names the family.
+- **In-game assertion:** give the gauge, right-click a tube at a known `/pneumaticcraft air`
+  pressure, and assert the parsed pressure line; an unknown block answers "not a …" and a
+  control click with no item prints nothing. Pair with the SELFTEST inversion.
+
+## Slice 11 - the manometer (0.2.10, 2026-12-17)
+
+Skills: superpowers/using-superpowers, writing-plans, test-driven-development, systematic-debugging, verification-before-completion; BeautifulRust/rust-best-practices
+
+Visual: headless (the harness launches --headless and takes no screenshots; it has no --offscreen launch or ctl screenshot step), no frames, no visual claim
+
+CI: backend=sengi (ROUTE_DECISION backend=sengi kind=full runner_label=sengi-basic-4-ubuntu-2404); first tried github -> failed: harness click flakes at P6/P4/L3/M/N (runs 50082504792, 50074327690, 50076103635); fallback sengi
+
+Pin: `7ec3f5b46c2cd06bff377e8080bffef3e7edff19` + mixins `e59da9094f0c2fdda6c627fe9eff22dec6a906f0` (unchanged from slice 10; no recut).
+
+### Gate (log: `../_shared/evidence/pneumaticcraft/repin-7ec3f5b/slice11-gate.log`)
+
+- Scoped goal = the tail `## Next slice` of the slice-10 section, verbatim: the pressure-gauge/manometer item - right-click a tube or machine to read its pressure.
+- `python3 var/autopilot/licence-gate.py pneumaticcraft` ->
+  `pneumaticcraft: GPL-3.0-only  status=ported -> dispatchable`, exit **0**.
+- `python3 var/autopilot/dispatch-gate.py pneumaticcraft` ->
+  `pneumaticcraft: licence -> GPL-3.0-only: ok` and
+  `pneumaticcraft: registry -> OURS on main (status=ported): publish an Update, never an Add`, exit **0**.
+- Merge state, checked before any PR action: PR **#2678** was
+  `{"headRefName":"submit/pneumaticcraft-0.2.6","mergedAt":null,"number":2678,"state":"OPEN","title":"Update pneumaticcraft 0.2.9"}`
+  and `main`'s entry newest version is **0.2.5**, so **0.2.10 is unused** (0.2.6-0.2.9 sit in that open PR).
+- Manifest re-measured: already `7ec3f5b46c…` + `e59da909…`; no recut for the pin. The version moves 0.2.9 -> 0.2.10 only because this slice lands a product change.
+- Delivered package before this slice: **290,493 B**, `dfce0043…f61b9`, 0.2.9.
+- Author repo: `AdLf0208/pneumaticcraft_repressurized` (resolved by `gh-slice.sh prepare`).
+- Resume: none; the slice started from the delivered 0.2.9 tree.
+
+### The family, re-derived from the artefact
+
+The slice-10 proposal named `pneumaticcraft:pressure_gauge` as "the handheld gauge". The jar
+says otherwise: `ModItems.MANOMETER` registers `ManometerItem` as **`manometer`**, and
+`pneumaticcraft:pressure_gauge` is the plain crafting component (`Pressure Gauge`) that the
+manometer and the pressure-gauge tube module are made from. The manometer is the item with the
+behaviour, so it is the one this slice ports; the component is left out (its recipe needs
+`c:ingots/compressed_iron` and `c:ingots/copper`, tags 26.3 does not ship).
+
+### Upstream source analysis (recorded, clone deleted)
+
+`https://github.com/TeamPneumatic/pnc-repressurized`, branch `1.21`, commit
+`0206d0095c7a18e130f549629481e1cd084a51ba` (2026-12-06), cloned to
+`../_shared/upstream/pneumaticcraft` and deleted after these findings (FINDINGS.md carries the
+record). Files read: `common/item/ManometerItem.java`, `api/tileentity/IManoMeasurable.java`,
+`common/capabilities/MachineAirHandler.java` (`printManometerMessage`),
+`common/block/entity/tube/PressureTubeBlockEntity.java` (`printManometerMessage`),
+`common/registry/ModItems.java` (`MANOMETER`), `common/util/PneumaticCraftUtils.java`
+(`roundNumberTo`), `lib/PneumaticValues.java` (`USAGE_ITEM_MANOMETER`, `AIR_CANISTER_*`),
+`common/heat/TemperatureData.java` and the jar's `en_us.json`.
+
+Behaviours extracted (not code copied):
+- the manometer is a `PressurizableItem` with an air handler (30,000 mL over 3,000 mL); a measured use costs 30 mL outside creative, and with less air it prints "out of air" and fails;
+- `onItemUseFirst` runs before the block: it prints the clicked block entity's display name (or the block's description id), the air handler's `printManometerMessage` (`"Pressure: %s bar"`, `roundNumberTo(pressure, 1)`), the focused tube module's `addInfo` lines on a tube, and heat-exchanger temperature lines;
+- a block without a block entity prints its name only; a liquid block clicked without sneaking is measured at the adjacent position;
+- `use` in the air prints the ambient temperature when the item holds >= 0.1 bar; `interactLivingEntity` measures an `IManoMeasurable` entity (drones), else prints its name.
+
+### Per-part verdicts at the pin
+
+| Part | Verdict | Pin surface |
+|---|---|---|
+| the item, its model/texture/declaration/tab | expressible | content + `Registrar::item_key` |
+| the click before the block | expressible | `ItemPart::on_item_use_first` (`OnItemUseFirstEvent`, server) |
+| the block name | expressible | `Text::translate("block.<namespace>.<path>")` |
+| the air-handler pressure line | expressible | the saved compound + `runtime::pressure` + `Text::translate` |
+| the tube's focused-module info lines | not ported | needs per-module info text; the GUI family |
+| the temperature lines | not ported | no heat-exchanger manager surface |
+| the item's own air (30 mL a use) | not ported | no air canister or charging station to charge it; the click's stack is read-only |
+| the ambient-temperature air use | not ported | needs the item's air; no ambient-temperature API |
+| entity measurement | not ported | no `IManoMeasurable` entity in this port (no drones) |
+
+Format: `logic`-shaped work on a `deep` mod (one carried item, one item part, one readout), no
+block entity, menu or renderer.
+
+### What landed
+
+- `src/manometer.rs` (new, pure): `round_1` - upstream's `roundNumberTo(value, 1)`
+  (`BigDecimal.setScale(1, HALF_DOWN)`). 4 tests.
+- `src/support.rs`: `MANOMETER`; `ManometerPart` (`ItemPart::on_item_use_first`); the
+  `manometer_click` readout (the block name as a translatable component; the pressure line,
+  also translatable, from the saved compound over the handler's volume - the junction's main
+  channel, as upstream's unsided `getAirHandler(te)`); `tell` (a feedback line carrying a
+  component); the item-part registration in `declare`.
+- `src/lib.rs`: `pub mod manometer;`.
+- Content: the `pneumaticcraft:manometer` item - carried model + texture, the 26.3 item
+  definition, the `horizon/item` declaration and the creative-tab entry, reproduced by
+  `tools/assemble_content.py` (81 carried files).
+- `horizon-mod.toml` + `Cargo.toml`: version 0.2.10; the manifest description gains the manometer.
+- `tools/e2e.sh`: phase Q.
+
+### Deviations (recorded)
+
+47. **The manometer carries no air and spends none**: neither the air canister nor the charging station is ported, and the pin hands the clicked stack to the hook read-only, so upstream's 30 mL a use cannot be charged or spent. The readout is the product.
+48. **The tube's focused-module info lines are not printed** (the modules' `addInfo` text is GUI-adjacent; the module families are otherwise delivered).
+49. **Temperature lines are not printed**: the heat-exchanger manager's temperature data has no pin surface; the machines' own saved temperature is not what upstream's manometer reads.
+50. **The ambient-temperature air use and entity measurement are not ported**: the first needs the item's air, the second an `IManoMeasurable` entity (no drones in this port).
+
+`## Upstream defects fixed`: none found in this slice.
+
+### Red -> green (hosted, TDD)
+
+Red first, hosted: **run 50040575842** (branch `test/github-actions-pneumaticcraft`), ladder `unit.log` (`slice11-red-unit.log`):
+
+```
+thread 'manometer::tests::a_block_without_an_air_handler_prints_only_its_name' panicked at src/manometer.rs:37:5:
+not yet implemented: the manometer's readout lines
+thread 'manometer::tests::a_block_with_an_air_handler_adds_its_pressure' panicked at src/manometer.rs:37:5:
+not yet implemented: the manometer's readout lines
+thread 'manometer::tests::a_negative_pressure_keeps_its_sign_and_rounds_towards_zero' panicked at src/manometer.rs:29:5:
+not yet implemented: the manometer's pressure rounding
+thread 'manometer::tests::the_pressure_is_rounded_to_one_decimal_half_down' panicked at src/manometer.rs:29:5:
+not yet implemented: the manometer's pressure rounding
+test result: FAILED. 71 passed; 4 failed; 0 ignored; 0 measured; 0 filtered out
+EXIT:101
+```
+
+(The 71 are the 0.2.9 baseline.) The module was then reshaped: the readout is two translatable `Text`s in the glue (so the client localizes them as upstream does), and the pure rule is the rounding.
+
+Green: **run 50092127974** (`test/github-actions-pneumaticcraft` @ final bytes, conclusion **success**): fmt `EXIT:0`, **75 passed**, clippy `-D warnings` clean, package built twice byte-identical, `check`/`fits` `EXIT:0`, e2e `PASS` + `EXIT:0`, selftest `FAIL` + `EXIT:1`.
+
+Runs before it, each fixed (all hosted):
+- 50044839356 (github): Q1 read 0.0 bar - the Q tube at z=12 stood next to phase K's tube (`links=1`) and vented. Added the Q0 `info` assertion.
+- 50059248873 (sengi): Q0 read 0.457 bar at the same spot - the coordinate collision proved by the new assertion; Q moved to z=-17.
+- 50071707797 (buildpulse): P4's wrench click dispatched nothing - P4 retries.
+- 50074327690 (buildpulse): L3's module install click flaked - `install_module` uses the server `/tp`, 10/20-tick waits and 4 attempts.
+- 50076103635 (buildpulse): the manometer click refused `no face of block ... is visible from here` - a tube's outline is a small core, so phase Q clicks its top face from above.
+- 50079230127 (sengi): the manometer read correctly but the assertion read the chat UI, which never shows a hook's feedback line - phase Q reads the game log (`ctl logs`) instead.
+- 50082504792 (github): the default leg PASSED; the inverted leg failed at N-rider, where the dead end vents while the module is being installed - the tube is refilled after the install.
+- 50089505903 (sengi): P6's junction placement dispatched nothing - the view is given two ticks to reach the server and the item slot is re-selected.
+- 50067219213 (buildpulse) was cancelled by the orchestrator: its runner label (4x) is not configured.
+
+### Verified in game (GH Actions run 50092127974, `test/github-actions-pneumaticcraft` @ final bytes)
+
+| Step | Result |
+|---|---|
+| route | `ROUTE_DECISION backend=sengi kind=full run=50092127974 runner_label=sengi-basic-4-ubuntu-2404` (`ROUTE_RATIONALE` names Sengi third at 4 vCPU; GH-hosted at its 20-job limit) |
+| ladder fmt / unit / clippy | `EXIT:0`; **75 passed**; clippy `-D warnings` clean |
+| package | two builds `BUILD1_SHA256=BUILD2_SHA256=d3bf1466…027d0`; `check` `EXIT:0`; `fits` -> `7ec3f5b  made for` |
+| e2e default | `PASS: … and a manometer reads a tube's pressure (2.0 bar, then 0.5 after emptying) over the tube's name and a dynamo's 0.3 bar, prints only the name of a plain stone block, and an empty hand prints nothing` + `EXIT:0` |
+| e2e SELFTEST (inverted) | `FAIL: selftest: the manometer read the tube's pressure (selftest, must fail)` + `EXIT:1` |
+| phase Q | tube `[312, 101, -17] air=2000 volume=1000 bar=2.000 links=0`: `Pressure Tube` + `Pressure: 2.0 bar`; emptied: `Pressure: 0.5 bar`; stone: `Stone` (no pressure); dynamo: `Pneumatic Dynamo` + `Pressure: 0.3 bar`; empty hand: the sentinel stays newest, no manometer line |
+| workflow | conclusion success |
+| screens | none: `--headless`, no `e2e-shots` artifact; no visual claim |
+
+### Package
+
+`pneumaticcraft.hmod` **295,894 B**, SHA-256
+`d3bf146633177cb4a4c15c063e2f693f9a1e5723958c3035ddede5c782f027d0`, version inside **0.2.10** at
+`7ec3f5b46c…`; the hosted workflow's two builds are byte-identical (`package-manifest.txt`),
+`cargo horizon-mod check` and `fits --build 7ec3f5b` `EXIT:0`, and `gh-slice.sh mirror` deployed
+the hosted artifact to the port root (`package-deployed.txt`).
+
+### Coverage changes
+
+| Family | State |
+|---|---|
+| `manometer` item (model, texture, definition, declaration, tab) | `tested` - e2e Q0 (given, in the inventory) |
+| the pressure line on a tube | `tested` - e2e Q1 (2.0 bar), Q2 (0.5 after emptying) |
+| the name line | `tested` - e2e Q1/Q4 (`Pressure Tube`, `Pneumatic Dynamo`), Q3 (`Stone`) |
+| the pressure line on a machine | `tested` - e2e Q4 (0.3 bar) |
+| a block without an air handler | `tested` - e2e Q3 (name only) |
+| the control (no manometer in hand) | `tested` - e2e Q5 (no manometer line) |
+| the item's own air (30 mL a use, charging) | `not ported` - deviation 47 |
+| tube focused-module info lines | `not ported` - deviation 48 |
+| temperature lines | `not ported` - deviation 49 |
+| ambient-temperature air use, entity measurement | `not ported` - deviation 50 |
+| `pressure_gauge` crafting component | `not carried` - no behaviour; its recipe needs `c:` tags the target does not ship |
+| the manometer's own recipe/advancement | `not carried` - needs the air canister and the pressure gauge |
+
+### Changelog 0.2.10
+
+> **0.2.10 - the manometer.** The handheld pressure gauge (`pneumaticcraft:manometer`, the jar's
+> `ManometerItem`): right-clicking a block prints its name, and an air handler - a machine, a
+> tube or the junction - adds its pressure rounded to one decimal ("Pressure: 2.0 bar"). Proven
+> in game hosted (run 50092127974): a tube at 2,000 mL read 2.0 bar over its name, 0.5 after
+> emptying, a dynamo 0.3, a plain stone block printed only its name, and an empty hand printed
+> nothing. The inverted SELFTEST fails at the manometer phase. Slices 1-10 stay green in the
+> same run. Not ported: the item's own air cost (no air canister or charging station), the tube
+> module info lines, temperature lines, the ambient-temperature air use and entity measurement.
+
+## Next slice
+
+- **Family:** the charging station and the air canister (`pneumaticcraft:charging_station`,
+  `pneumaticcraft:air_canister`): the first item-air family, which charges a held pressurizable
+  item (the manometer among them) from the station's own air.
+- **Gap line:** Gaps bullet "**Upgrades** ... and their items" / the manometer's own air: the
+  deviation this slice recorded (47) - the item cannot hold or spend air yet.
+- **Tier fit:** `machines` on a `deep` mod: one block + item, a block entity with a saved air
+  amount and an item slot, and the charge rule (air moves into the item's `air` component while
+  it is below its max). The manometer's 30 mL use and its "out of air" message come back with it.
+- **In-game assertion:** with the manometer in the station's slot and the station filled by
+  `/pneumaticcraft air`, the manometer's air component rises to its 30,000 mL max; a
+  right-click after that reads pressure again, and a drained one prints "out of air"; the
+  differential is the same station with no air.
+- **Also open:** the module renderer and GUI halves; the thermostat/air-grate/logistics
+  modules; the other machine families (compressors, heat system, refinery, drones, armor).

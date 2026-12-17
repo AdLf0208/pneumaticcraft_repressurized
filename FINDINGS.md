@@ -188,3 +188,19 @@ embedded in the `.hnmod` (AE2 pattern).
 - **Heat neighbours** (heat pipes, heat sinks, lava) and biome/height ambient modifiers: the
   slice uses the 300 K base ambient, which is the plains/sea-level value upstream computes.
 - **Item components** (`pneumaticcraft:air` on dropped blocks) and the pressure gauge/manometer.
+
+## Slice 11 - the manometer (read 2026-12-17 for 0.2.10)
+
+Upstream `ManometerItem` is a `PressurizableItem` (30,000 mL over 3,000 mL; a measured use
+costs 30 mL outside creative, and with less air it prints "out of air" and fails).
+`onItemUseFirst` runs before the block: it prints the clicked block entity's display name (or
+the block's description id), then the air handler's `printManometerMessage` -
+`"Pressure: %s bar"` with `PneumaticCraftUtils.roundNumberTo(pressure, 1)` =
+`BigDecimal.setScale(1, RoundingMode.HALF_DOWN)` - the focused tube module's `addInfo` lines on
+a tube, and the heat-exchanger temperature lines. A liquid block clicked without sneaking is
+measured at the adjacent position. `use` in the air prints the ambient temperature when the
+item holds >= 0.1 bar; `interactLivingEntity` measures an `IManoMeasurable` entity (drones).
+
+The item id is `pneumaticcraft:manometer` (`ModItems.MANOMETER`); `pneumaticcraft:pressure_gauge`
+is the plain crafting component ("Pressure Gauge") the manometer and the pressure-gauge module
+are made from - the earlier gap line's "pressure gauge" was that component, not the tool.

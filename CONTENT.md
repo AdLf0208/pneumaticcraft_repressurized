@@ -3,7 +3,7 @@
 > **Paths since the SDK format (0.2.0).** The carried files live at the package root —
 > `assets/pneumaticcraft/…` and `data/…` — not under `content/`, and the root
 > `horizon-mod.toml` is the only manifest (`content/horizon-mod.toml` is retired evidence).
-> `tools/assemble_content.py` writes them there and reproduces all 24 files byte for byte.
+> `tools/assemble_content.py` writes them there and reproduces all 77 files byte for byte.
 > The retired copy is `../_shared/evidence/pneumaticcraft/retired-hnmod-0.1.0/content/`.
 
 Built by `tools/assemble_content.py` from the pack jar
@@ -49,6 +49,24 @@ jar; only the re-spellings 26.3 needs are made.
   `itemGroup.pneumaticcraft`.
 - **`horizon-mod.toml`**: id `pneumaticcraft`, version `0.1.0` (the port's own version), API 0.2,
   `side = "both"`, capability `registries`.
+
+## Slice 10 carry (2026-12-17): the tube junction
+
+The junction is a normal block with one `axis` state property, so it is declared on the
+`minecraft:stone` template (upstream's `defaultProps()`) with `axis` an enum of `x`/`y`/`z`,
+default `y`. Carried from the jar by `tools/assemble_content.py`:
+
+| What | Jar path |
+|---|---|
+| blockstate (three axis variants rotating the model) | `assets/pneumaticcraft/blockstates/tube_junction.json` |
+| block model (the cross, Blockbench) | `assets/pneumaticcraft/models/block/tube_junction.json` |
+| item model | `assets/pneumaticcraft/models/item/tube_junction.json` |
+| texture | `assets/pneumaticcraft/textures/pnc_model/tube_junction.png` |
+| loot table | `data/pneumaticcraft/loot_table/blocks/tube_junction.json` (the `copy_name`/`copy_components` functions removed as above) |
+
+Written here: `data/pneumaticcraft/horizon/block/tube_junction.json` (the declaration),
+`assets/pneumaticcraft/items/tube_junction.json` (the 26.3 item model definition) and the
+creative-tab entry.
 
 ## Deliberately not carried
 
@@ -123,3 +141,44 @@ Written here:
 The recipe and advancement are not carried (they need the item chain, as the machines'
 recipes). `tools/assemble_content.py` reproduces every file; it now also reproduces the
 wrench's carried files, which an earlier rerun would have deleted.
+
+## Slices 7-9 - the pressure-gauge, regulator and flow-detector tube modules
+
+Carried byte-for-byte from the same jar:
+
+| What | Jar path |
+|---|---|
+| gauge item model + texture | `assets/pneumaticcraft/models/item/pressure_gauge_module.json`, `…/textures/pnc_model/modules/gauge_module.png` |
+| regulator item model + texture | `assets/pneumaticcraft/models/item/regulator_tube_module.json`, `…/textures/pnc_model/modules/regulator.png` |
+| flow-detector item model + texture | `assets/pneumaticcraft/models/item/flow_detector_module.json`, `…/textures/pnc_model/modules/flow_detector.png` |
+
+Written here: each module's 26.3 item definition (`assets/pneumaticcraft/items/<name>.json`),
+its `horizon/item` declaration (the stick template) and its creative-tab entry. No module
+recipe is carried: the gauge's names `pneumaticcraft:pressure_gauge` (a later family) and
+`c:dusts/redstone` (26.3 ships no `c` tags); the regulator's (`safety_tube_module` +
+`pressure_tube`) is portable and left for a recipe slice; the flow detector's needs
+`pneumaticcraft:turbine_blade`, which this port does not carry.
+
+The file count is now 66 under `assets/` and `data/`; `tools/assemble_content.py` writes all of
+them and prints the list.
+
+## Slice 11 - the manometer
+
+Carried byte-for-byte from the same jar:
+
+| What | Jar path |
+|---|---|
+| item model | `assets/pneumaticcraft/models/item/manometer.json` |
+| texture | `assets/pneumaticcraft/textures/item/manometer.png` |
+
+Written here: the 26.3 item definition `assets/pneumaticcraft/items/manometer.json`, its
+`horizon/item` declaration (the stick template - a plain item) and its creative-tab entry.
+
+The item id is `pneumaticcraft:manometer`, not `pressure_gauge`: the jar registers
+`ManometerItem` as `manometer`, while `pneumaticcraft:pressure_gauge` is the crafting component
+the manometer and the gauge module are made from (`Pressure Gauge`, a plain item). That component
+is not carried - it has no behaviour, and its recipe needs `c:ingots/compressed_iron` and
+`c:ingots/copper`, tags 26.3 does not ship. The manometer's own recipe needs the air canister and
+the pressure gauge, neither carried, so no recipe is carried either.
+
+`tools/assemble_content.py` now writes **81** carried files (was 77).
