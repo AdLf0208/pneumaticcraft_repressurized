@@ -44,6 +44,17 @@ pub const DEFAULT_THERMAL_RESISTANCE: f64 = 1.0;
 pub const AIR_LEAK_FACTOR: f32 = 40.0;
 /// `PressureTier.TIER_TWO.getCriticalPressure()`.
 pub const CRITICAL_PRESSURE: f32 = 25.0;
+/// How many times a handler's critical pressure the harness setter may reach. The overpressure
+/// check reacts above the danger pressure and explodes past the critical one, so the e2e must
+/// be able to fill there; at the old clamp (critical) the explosion could never run.
+pub const HARNESS_PRESSURE_FACTOR: f32 = 2.0;
+
+/// The most air `/pneumaticcraft air` stores for a handler of this `volume`: twice its critical
+/// pressure, well inside the danger band but not absurd.
+#[must_use]
+pub fn harness_ceiling(critical: f32, volume: i32) -> i32 {
+    (critical * HARNESS_PRESSURE_FACTOR * volume as f32) as i32
+}
 /// `PneumaticValues.MIN_PRESSURE_PNEUMATIC_DYNAMO`.
 pub const MIN_DYNAMO_PRESSURE: f32 = 15.0;
 /// `HeatExchangerLogicTicking.addHeat` clamps the temperature here.
@@ -246,9 +257,9 @@ impl FluxCompressor {
         }
     }
 
-    /// The `/pneumaticcraft air` setter: never above the critical pressure.
+    /// The `/pneumaticcraft air` setter: never above twice the critical pressure.
     pub fn set_air(&mut self, air: i32) {
-        let ceiling = (CRITICAL_PRESSURE * VOLUME_FLUX_COMPRESSOR as f32) as i32;
+        let ceiling = harness_ceiling(CRITICAL_PRESSURE, VOLUME_FLUX_COMPRESSOR);
         self.air = air.clamp(0, ceiling);
     }
 }
@@ -326,9 +337,9 @@ impl PneumaticDynamo {
         }
     }
 
-    /// The `/pneumaticcraft air` setter: never above the critical pressure.
+    /// The `/pneumaticcraft air` setter: never above twice the critical pressure.
     pub fn set_air(&mut self, air: i32) {
-        let ceiling = (CRITICAL_PRESSURE * VOLUME_PNEUMATIC_DYNAMO as f32) as i32;
+        let ceiling = harness_ceiling(CRITICAL_PRESSURE, VOLUME_PNEUMATIC_DYNAMO);
         self.air = air.clamp(0, ceiling);
     }
 }
@@ -567,10 +578,10 @@ mod tests {
     }
 
     #[test]
-    fn the_harness_setter_stops_at_the_critical_pressure() {
+    fn the_harness_setter_stops_at_twice_the_critical_pressure() {
         let mut compressor = FluxCompressor::new(0, 0, AMBIENT_TEMPERATURE);
         compressor.set_air(999_999);
-        assert_eq!(compressor.air, 250_000);
+        assert_eq!(compressor.air, 500_000);
         compressor.set_air(-5);
         assert_eq!(compressor.air, 0);
     }

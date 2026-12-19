@@ -15,7 +15,7 @@
 //!   air-handler neighbour, so a run holds air and a dead end empties;
 //! * a tube with a single connection also *shows* the opposite side, so a run looks like a run.
 
-use crate::runtime::{CRITICAL_PRESSURE, leak, pressure};
+use crate::runtime::{CRITICAL_PRESSURE, harness_ceiling, leak, pressure};
 
 /// `PneumaticValues.VOLUME_PRESSURE_TUBE`: the basic and the reinforced tube.
 pub const VOLUME_PRESSURE_TUBE: i32 = 1_000;
@@ -139,6 +139,28 @@ impl Sides {
         Self(self.0 | other.0)
     }
 
+    /// Flip one side: the pneumatic wrench's toggle (`PressureTubeBlock.setSideClosed`).
+    pub fn toggle(&mut self, side: Side) {
+        self.0 ^= side.bit();
+    }
+
+    /// Clears one side: a removed tube module.
+    pub fn remove(&mut self, side: Side) {
+        self.0 &= !side.bit();
+    }
+
+    /// The saved bitmask (`sidesClosed` upstream; this port's flat compound key).
+    #[must_use]
+    pub const fn to_bits(self) -> u8 {
+        self.0
+    }
+
+    /// A saved bitmask, keeping only the six side bits.
+    #[must_use]
+    pub const fn from_bits(bits: u8) -> Self {
+        Self(bits & 0b11_1111)
+    }
+
     /// The sides in Minecraft's order.
     pub fn iter(self) -> impl Iterator<Item = Side> {
         Side::ALL.into_iter().filter(move |side| self.has(*side))
@@ -201,10 +223,11 @@ impl Tube {
         }
     }
 
-    /// The `/pneumaticcraft air` setter's clamp: never above the critical pressure.
+    /// The `/pneumaticcraft air` setter's ceiling: twice the critical pressure, so the e2e can
+    /// reach the overpressure band.
     #[must_use]
     pub fn clamped_air(self, air: i32) -> i32 {
-        air.clamp(0, (self.critical_pressure() * self.volume() as f32) as i32)
+        air.clamp(0, harness_ceiling(self.critical_pressure(), self.volume()))
     }
 }
 
@@ -280,8 +303,8 @@ pub fn disperse_to_lower(mine: Handler, neighbours: &[Handler]) -> (i32, Vec<i32
 }
 
 /// Whether a tube vents this tick: exactly one side reaches an air handler and no side is closed
-/// (`PressureTubeBlockEntity.tickServer`, `getLeakDir`). A closed side or a module stops it; this
-/// slice has neither, so the closed set is always empty.
+/// (`PressureTubeBlockEntity.tickServer`, `getLeakDir`). A closed side (the wrench's) or a module
+/// stops it; modules are not ported, so only the closed set is consulted here.
 #[must_use]
 pub fn tube_leaks(connected: Sides, closed: Sides) -> bool {
     closed.is_empty() && connected.the_only().is_some()
@@ -335,10 +358,10 @@ mod tests {
     }
 
     #[test]
-    fn the_harness_setter_stops_at_the_tubes_critical_pressure() {
-        assert_eq!(Tube::Pressure.clamped_air(999_999), 7_000);
-        assert_eq!(Tube::Reinforced.clamped_air(999_999), 12_000);
-        assert_eq!(Tube::Advanced.clamped_air(999_999), 100_000);
+    fn the_harness_setter_stops_at_twice_the_tubes_critical_pressure() {
+        assert_eq!(Tube::Pressure.clamped_air(999_999), 14_000);
+        assert_eq!(Tube::Reinforced.clamped_air(999_999), 24_000);
+        assert_eq!(Tube::Advanced.clamped_air(999_999), 200_000);
         assert_eq!(Tube::Pressure.clamped_air(-5), 0);
         assert_eq!(Tube::Pressure.clamped_air(1_600), 1_600);
     }
@@ -460,6 +483,48 @@ mod tests {
             visual_sides(Sides::of([Side::Up]), Sides::of([Side::Down])),
             Sides::of([Side::Up]),
             "a closed side turns the visual rule off"
+        );
+    }
+
+    #[test]
+    fn the_wrench_toggle_flips_one_closed_side_and_back() {
+        let mut closed = Sides::NONE;
+        closed.toggle(Side::East);
+        assert_eq!(closed, Sides::of([Side::East]), "first click closes east");
+        closed.toggle(Side::West);
+        assert_eq!(
+            closed,
+            Sides::of([Side::East, Side::West]),
+            "each face toggles independently"
+        );
+        closed.toggle(Side::East);
+        assert_eq!(
+            closed,
+            Sides::of([Side::West]),
+            "a second click reopens east"
+        );
+        closed.toggle(Side::West);
+        assert_eq!(closed, Sides::NONE, "all reopened");
+    }
+
+    #[test]
+    fn closed_sides_round_trip_through_their_bits() {
+        for set in [
+            Sides::NONE,
+            Sides::of([Side::Down]),
+            Sides::of([Side::North, Side::East]),
+            Sides::all(),
+        ] {
+            assert_eq!(
+                Sides::from_bits(set.to_bits()),
+                set,
+                "{set:?} survives the saved int"
+            );
+        }
+        assert_eq!(
+            Sides::from_bits(0xFF),
+            Sides::all(),
+            "bits above the six sides are dropped, never invented as sides"
         );
     }
 

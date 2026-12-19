@@ -3,8 +3,8 @@
 //! One flat SDK package (mod API 0.2): the carried blockstates, models, textures, lang, loot
 //! tables and tags are the `assets/` and `data/` here, and the behaviour is the one
 //! `impl Hooks` below. The rules themselves live in [`runtime`] (slice 1, byte-identical to the
-//! retired `.hnmod` bundle's `runtime.rs`) and [`tubes`] (slice 2, the pressure-tube network);
-//! [`support`] is the glue.
+//! retired `.hnmod` bundle's `runtime.rs`), [`tubes`] (slice 2, the pressure-tube network) and
+//! [`heat`] (slice 16, the heat network); [`support`] is the glue.
 //!
 //! # Where the retired container's hooks went
 //!
@@ -21,9 +21,19 @@
 //! | `block_entity_tick` (17) | `BlockEntityPart::block_entity_tick` on both Parts |
 //! | `register_commands` (8) | [`Mod::register_commands`] |
 //! | `perform_command` (8) | [`Mod::run_mod_command`] |
+pub mod charging;
+pub mod flow;
+pub mod gauge;
+pub mod heat;
+pub mod junction;
+pub mod manometer;
+pub mod overpressure;
+pub mod regulator;
 pub mod runtime;
+pub mod safety_valve;
 pub mod support;
 pub mod tubes;
+pub mod wrench;
 
 use mod_api::{
     self, Flow, Hooks, HostSide, LevelTickPostEvent, RegisterCommandsEvent, Registrar,

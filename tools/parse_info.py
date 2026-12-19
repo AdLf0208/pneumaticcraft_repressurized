@@ -21,7 +21,10 @@ PATTERN = re.compile(
     r"^PC (?P<block>\S+) \[(?P<x>-?\d+), (?P<y>-?\d+), (?P<z>-?\d+)\] "
     r"air=(?P<air>-?\d+) volume=(?P<volume>\d+) bar=(?P<bar>-?[\d.]+) "
     r"fe=(?P<fe>-?\d+) temp=(?P<temp>-?[\d.]+) eff=(?P<eff>-?\d+) "
-    r"active=(?P<active>\w+) t=(?P<t>-?\d+)(?: links=(?P<links>\d+))?$"
+    r"active=(?P<active>\w+) t=(?P<t>-?\d+)(?: links=(?P<links>\d+))?"
+    r"(?: closed=(?P<closed>\d+))?(?: modules=(?P<modules>\d+))?"
+    r"(?: air2=(?P<air2>-?\d+) bar2=(?P<bar2>-?[\d.]+))?"
+    r"(?: slot=(?P<slot>\S+) slot_air=(?P<slot_air>-?\d+))?(?: speed=(?P<speed>\d+))?$"
 )
 
 
@@ -41,6 +44,18 @@ def main() -> int:
     print(f"ACTIVE={fields['active']}")
     # A tube's real connections; absent for a machine.
     print(f"LINKS={fields['links'] or ''}")
+    # A tube's wrench-closed sides as bits (east = 32); absent for a machine.
+    print(f"CLOSED={fields['closed'] or ''}")
+    # A tube's safety-valve module sides as bits (south = 8); absent for a machine.
+    print(f"MODULES={fields['modules'] or ''}")
+    # A junction's second handler's air and pressure; absent for a one-handler block.
+    print(f"AIR2={fields['air2'] or ''}")
+    print(f"BAR2={fields['bar2'] or ''}")
+    # The charging station's slot item and its air; absent for every other block.
+    print(f"SLOT={fields['slot'] or ''}")
+    print(f"SLOT_AIR={fields['slot_air'] or ''}")
+    # The charging station's speed upgrades; absent for every other block.
+    print(f"SPEED={fields['speed'] or ''}")
     return 0
 
 

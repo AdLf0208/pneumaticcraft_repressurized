@@ -5,7 +5,19 @@
     "pneumaticcraft:pneumatic_dynamo",
     "pneumaticcraft:pressure_tube",
     "pneumaticcraft:reinforced_pressure_tube",
-    "pneumaticcraft:advanced_pressure_tube"
+    "pneumaticcraft:advanced_pressure_tube",
+    "pneumaticcraft:tube_junction",
+    "pneumaticcraft:charging_station",
+    "pneumaticcraft:heat_pipe",
+    "pneumaticcraft:heat_sink",
+    "pneumaticcraft:safety_tube_module",
+    "pneumaticcraft:pressure_gauge_module",
+    "pneumaticcraft:regulator_tube_module",
+    "pneumaticcraft:flow_detector_module",
+    "pneumaticcraft:manometer",
+    "pneumaticcraft:air_canister",
+    "pneumaticcraft:speed_upgrade",
+    "pneumaticcraft:dispenser_upgrade"
   ],
   "title": "itemGroup.pneumaticcraft"
 }

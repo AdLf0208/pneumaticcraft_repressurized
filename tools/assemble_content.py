@@ -51,6 +51,32 @@ BLOCKS = ("flux_compressor", "pneumatic_dynamo")
 # state `thickness` shapes.
 TUBES = ("pressure_tube", "reinforced_pressure_tube", "advanced_pressure_tube")
 TUBE_TAG = "pressure_tubes"
+# Slice 10: the tube junction, one block with an `axis` state property and two air handlers.
+JUNCTION = "tube_junction"
+# Slice 12: the charging station (a block machine with one item slot) and the air canister.
+CHARGING_STATION = "charging_station"
+AIR_CANISTER = "air_canister"
+# Slice 16: the heat network's first half, the heat pipe and the heat sink.
+HEAT_PIPE = "heat_pipe"
+HEAT_SINK = "heat_sink"
+# Slice 3+: the items the port adds by hand: the wrench and the tube modules (the safety
+# valve from slice 6, the pressure gauge from slice 7, the regulator from slice 8, the flow
+# detector from slice 9), slice 11's handheld manometer, slice 12's air canister and slice
+# 14's speed upgrade (the station's upgrade slot).
+MODULES = (
+    "safety_tube_module",
+    "pressure_gauge_module",
+    "regulator_tube_module",
+    "flow_detector_module",
+)
+ITEMS = (
+    "pneumatic_wrench",
+    *MODULES,
+    "manometer",
+    AIR_CANISTER,
+    "speed_upgrade",
+    "dispenser_upgrade",
+)
 
 # Carried byte-for-byte: the jar's own assets and data.
 CARRIED = [
@@ -70,6 +96,47 @@ CARRIED = [
     f"assets/{MOD}/models/block/pressure_tube_inv.json",
     *(f"assets/{MOD}/models/item/{name}.json" for name in TUBES),
     *(f"data/{MOD}/loot_table/blocks/{name}.json" for name in TUBES),
+    # Slice 10: the junction's blockstate (axis variants), its Blockbench model and texture,
+    # its item model and its loot table.
+    f"assets/{MOD}/blockstates/{JUNCTION}.json",
+    f"assets/{MOD}/models/block/{JUNCTION}.json",
+    f"assets/{MOD}/models/item/{JUNCTION}.json",
+    f"assets/{MOD}/textures/pnc_model/{JUNCTION}.png",
+    f"data/{MOD}/loot_table/blocks/{JUNCTION}.json",
+    # Slice 12: the charging station's model, item model, texture and loot table (its
+    # blockstate is written below without the charge-pad variants), and the air canister.
+    f"assets/{MOD}/models/block/{CHARGING_STATION}.json",
+    f"assets/{MOD}/models/item/{CHARGING_STATION}.json",
+    f"assets/{MOD}/textures/pnc_model/{CHARGING_STATION}.png",
+    f"data/{MOD}/loot_table/blocks/{CHARGING_STATION}.json",
+    f"assets/{MOD}/models/item/{AIR_CANISTER}.json",
+    f"assets/{MOD}/textures/item/{AIR_CANISTER}.png",
+    # The item models and textures of the port's own items.
+    *(f"assets/{MOD}/models/item/{name}.json" for name in ITEMS),
+    *(f"assets/{MOD}/textures/item/model/{name}.png" for name in ("pneumatic_wrench",)),
+    f"assets/{MOD}/textures/item/manometer.png",
+    *(f"assets/{MOD}/textures/pnc_model/modules/{texture}.png" for texture in ("safety_valve", "gauge_module", "regulator", "flow_detector")),
+    # Slice 14: the speed upgrade's two layers (the shared upgrade frame and its speed face).
+    f"assets/{MOD}/textures/item/upgrades/upgrade_layer0.png",
+    f"assets/{MOD}/textures/item/upgrades/speed.png",
+    # Slice 15: the charge pad's own model (the dispenser upgrade's block state half) and the
+    # dispenser upgrade's face beside the shared upgrade frame.
+    f"assets/{MOD}/models/block/charge_pad.json",
+    f"assets/{MOD}/textures/item/upgrades/dispenser.png",
+    # Slice 16: the heat pipe's multipart parts (a 4-px core and the arm a connected side
+    # draws), its texture and item model; the heat sink's Blockbench model, texture and item
+    # model; both loot tables.
+    f"assets/{MOD}/blockstates/{HEAT_PIPE}.json",
+    f"assets/{MOD}/models/block/{HEAT_PIPE}_center.json",
+    f"assets/{MOD}/models/block/{HEAT_PIPE}_side.json",
+    f"assets/{MOD}/textures/pnc_model/{HEAT_PIPE}.png",
+    f"assets/{MOD}/models/item/{HEAT_PIPE}.json",
+    f"assets/{MOD}/blockstates/{HEAT_SINK}.json",
+    f"assets/{MOD}/models/block/{HEAT_SINK}.json",
+    f"assets/{MOD}/textures/pnc_model/heatsink.png",
+    f"assets/{MOD}/models/item/{HEAT_SINK}.json",
+    f"data/{MOD}/loot_table/blocks/{HEAT_PIPE}.json",
+    f"data/{MOD}/loot_table/blocks/{HEAT_SINK}.json",
 ]
 
 # `defaultProps()`: `strength(3.0, 10.0).sound(METAL).mapColor(METAL)`; the
@@ -80,6 +147,49 @@ PROPERTIES = {
     "requires_tool": True,
     "sounds": "minecraft:iron_block",
 }
+
+# The six sides in the order HeatPipeBlock's state definition holds them (the declaration
+# below names them explicitly, so the shapes table's tuple is this list).
+SIDES = ("down", "up", "north", "south", "east", "west")
+# HeatPipeBlock.SIDES: the arm drawn towards a connected side (4 px square).
+HEAT_PIPE_ARMS = {
+    "down": [4, 0, 4, 12, 4, 12],
+    "up": [4, 12, 4, 12, 16, 12],
+    "north": [4, 4, 0, 12, 12, 4],
+    "south": [4, 4, 12, 12, 12, 16],
+    "west": [0, 4, 4, 4, 12, 12],
+    "east": [12, 4, 4, 16, 12, 12],
+}
+# HeatPipeBlock.CORE: the 4-px centre every state keeps.
+HEAT_PIPE_CORE = [4, 4, 4, 12, 12, 12]
+
+
+def heat_pipe_shapes() -> dict:
+    """Every connection mask's outline: the core plus one arm per connected side."""
+    values = {}
+    for mask in range(64):
+        boxes = [HEAT_PIPE_CORE]
+        for bit, side in enumerate(SIDES):
+            if mask & (1 << bit):
+                boxes.append(HEAT_PIPE_ARMS[side])
+        key = ",".join("true" if mask & (1 << bit) else "false" for bit in range(6))
+        values[key] = [[coordinate / 16 for coordinate in box] for box in boxes]
+    return {"properties": list(SIDES), "values": values}
+
+
+def heat_sink_shapes() -> dict:
+    """HeatSinkBlock.SHAPES: the 8-px slab on the side the sink is attached to."""
+    return {
+        "properties": ["facing"],
+        "values": {
+            "down": [[0, 0, 0, 1, 0.5, 1]],
+            "up": [[0, 0.5, 0, 1, 1, 1]],
+            "north": [[0, 0, 0, 1, 1, 0.5]],
+            "south": [[0, 0, 0.5, 1, 1, 1]],
+            "west": [[0, 0, 0, 0.5, 1, 1]],
+            "east": [[0.5, 0, 0, 1, 1, 1]],
+        },
+    }
 
 BLOCK_DECLARATIONS = {
     "flux_compressor": {
@@ -107,6 +217,60 @@ BLOCK_DECLARATIONS = {
     },
 }
 
+BLOCK_DECLARATIONS.update(
+    {
+        JUNCTION: {
+            # The junction is not a connecting pipe: its cross model rotates with `axis`,
+            # and the template only supplies the block's base shape.
+            "template": "minecraft:stone",
+            "state_properties": {
+                "axis": {"type": "enum", "values": ["x", "y", "z"]},
+            },
+            "default_state": {"axis": "y"},
+            "properties": PROPERTIES,
+            "item": True,
+        },
+        CHARGING_STATION: {
+            # `ChargingStationBlock`: a horizontal `facing` and the `charge_pad` state the
+            # dispenser upgrade turns on (its model is the pad above the station).
+            "template": "minecraft:stone",
+            "state_properties": {
+                "facing": {"type": "enum", "values": ["north", "south", "east", "west"]},
+                "charge_pad": {"type": "boolean"},
+            },
+            "default_state": {"facing": "north", "charge_pad": "false"},
+            "properties": PROPERTIES,
+            "item": True,
+        },
+        HEAT_PIPE: {
+            # `HeatPipeBlock`: six connecting booleans from `CONNECTION_PROPERTIES` and the core
+            # and arm outline of its shape cache; `noOcclusion()` is the `occludes` property
+            # the tubes also declare.
+            "template": "minecraft:stone",
+            "state_properties": {side: {"type": "boolean"} for side in SIDES},
+            "default_state": {side: "false" for side in SIDES},
+            "shapes": heat_pipe_shapes(),
+            "properties": {**PROPERTIES, "occludes": False},
+            "item": True,
+        },
+        HEAT_SINK: {
+            # `HeatSinkBlock`: a six-way `facing` (the block it is attached to) and the
+            # 8-px slab of its shape per facing.
+            "template": "minecraft:stone",
+            "state_properties": {
+                "facing": {
+                    "type": "enum",
+                    "values": ["down", "up", "north", "south", "east", "west"],
+                },
+            },
+            "default_state": {"facing": "north"},
+            "shapes": heat_sink_shapes(),
+            "properties": PROPERTIES,
+            "item": True,
+        },
+    }
+)
+
 ITEM_DEFINITION = {
     name: {"model": {"type": "minecraft:model", "model": f"{MOD}:item/{name}"}}
     for name in BLOCKS
@@ -114,6 +278,24 @@ ITEM_DEFINITION = {
 ITEM_DEFINITION.update(
     {name: {"model": {"type": "minecraft:model", "model": f"{MOD}:item/{name}"}} for name in TUBES}
 )
+ITEM_DEFINITION[JUNCTION] = {
+    "model": {"type": "minecraft:model", "model": f"{MOD}:item/{JUNCTION}"}
+}
+ITEM_DEFINITION[CHARGING_STATION] = {
+    "model": {"type": "minecraft:model", "model": f"{MOD}:item/{CHARGING_STATION}"}
+}
+ITEM_DEFINITION[HEAT_PIPE] = {
+    "model": {"type": "minecraft:model", "model": f"{MOD}:item/{HEAT_PIPE}"}
+}
+ITEM_DEFINITION[HEAT_SINK] = {
+    "model": {"type": "minecraft:model", "model": f"{MOD}:item/{HEAT_SINK}"}
+}
+ITEM_DEFINITION.update(
+    {name: {"model": {"type": "minecraft:model", "model": f"{MOD}:item/{name}"}} for name in ITEMS}
+)
+
+# The port's own items: a plain item on the stick template (no block behind it).
+ITEM_DECLARATION = {"template": "minecraft:stick"}
 
 # The tubes: `defaultProps().noOcclusion()` upstream, and the chorus plant's own six
 # connecting booleans (the template carries them, so no `state_properties` here).
@@ -163,7 +345,10 @@ def tube_blockstate(name: str) -> dict:
 TAB = {
     "title": "itemGroup.pneumaticcraft",
     "icon": f"{MOD}:flux_compressor",
-    "items": [f"{MOD}:{name}" for name in (*BLOCKS, *TUBES)],
+    "items": [
+        f"{MOD}:{name}"
+        for name in (*BLOCKS, *TUBES, JUNCTION, CHARGING_STATION, HEAT_PIPE, HEAT_SINK, *MODULES, "manometer", AIR_CANISTER, "speed_upgrade", "dispenser_upgrade")
+    ],
 }
 
 
@@ -226,10 +411,19 @@ def main() -> None:
         }
         write(CONTENT / f"assets/{MOD}/models/block/{name}_collar.json", plate)
         write(CONTENT / f"assets/{MOD}/blockstates/{name}.json", tube_blockstate(name))
+    # The charging station's blockstate verbatim, charge-pad variants included: the pad's
+    # model is carried beside the station's and the `charge_pad` state is declared above.
+    station = json.loads(
+        archive.read(f"assets/{MOD}/blockstates/{CHARGING_STATION}.json")
+    )
+    write(CONTENT / f"assets/{MOD}/blockstates/{CHARGING_STATION}.json", station)
     write(
         CONTENT / f"data/{MOD}/tags/block/{TUBE_TAG}.json",
         {"values": [f"{MOD}:{name}" for name in TUBES]},
     )
+    for item in ITEMS:
+        write(CONTENT / f"assets/{MOD}/items/{item}.json", ITEM_DEFINITION[item])
+        write(CONTENT / f"data/{MOD}/horizon/item/{item}.json", ITEM_DECLARATION)
     write(CONTENT / f"data/{MOD}/horizon/creative_tab/pneumaticcraft.json", TAB)
 
     files = sorted(
