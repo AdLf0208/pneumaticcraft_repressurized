@@ -182,3 +182,187 @@ is not carried - it has no behaviour, and its recipe needs `c:ingots/compressed_
 the pressure gauge, neither carried, so no recipe is carried either.
 
 `tools/assemble_content.py` now writes **81** carried files (was 77).
+
+## Slice 12 - the charging station and the air canister
+
+Carried byte-for-byte from the same jar:
+
+| What | Jar path |
+|---|---|
+| block model | `assets/pneumaticcraft/models/block/charging_station.json` |
+| item models | `assets/pneumaticcraft/models/item/charging_station.json`, `.../air_canister.json` |
+| textures | `assets/pneumaticcraft/textures/pnc_model/charging_station.png`, `.../item/air_canister.png` |
+| loot table | `data/pneumaticcraft/loot_table/blocks/charging_station.json` |
+
+Written here: the station's blockstate (the jar's multipart with the `charge_pad` variants
+dropped - the pad is the dispenser upgrade's model and that upgrade is not carried), its
+`horizon/block` declaration (a stone template with the horizontal `facing` state only), its
+26.3 item definition and creative-tab entry; the canister's 26.3 item definition, its
+`horizon/item` declaration (the stick template) and its creative-tab entry.
+
+No recipe is carried for either: the station's needs `pneumaticcraft:air_canister` (carried only
+as an item now) plus compressed-iron parts, and the canister's needs the compressed-iron chain,
+none of which this port ships.
+
+`tools/assemble_content.py` now writes **92** carried files (was 81).
+
+## Slice 15 - the dispenser upgrade's charge pad
+
+Carried byte-for-byte from the same jar:
+
+| What | Jar path |
+|---|---|
+| charge pad block model | `assets/pneumaticcraft/models/block/charge_pad.json` |
+| dispenser upgrade face | `assets/pneumaticcraft/textures/item/upgrades/dispenser.png` |
+
+Written here: the station's `charge_pad` boolean state (its blockstate now keeps the jar's
+pad multipart variants, rotated per `facing`, which slice 12 had dropped), the dispenser
+upgrade's 26.3 item definition, its `horizon/item` declaration (the stick template) and its
+creative-tab entry. The upgrade's item model reuses the shared upgrade frame
+(`upgrade_layer0.png`) with the dispenser face.
+
+`tools/assemble_content.py` now writes **102** carried files (was 97).
+
+## Slice 16 - the heat pipe and the heat sink
+
+Carried byte-for-byte from the same jar:
+
+| What | Jar path |
+|---|---|
+| heat pipe blockstate | `assets/pneumaticcraft/blockstates/heat_pipe.json` |
+| heat pipe parts | `assets/pneumaticcraft/models/block/heat_pipe_{center,side}.json` |
+| heat pipe texture | `assets/pneumaticcraft/textures/pnc_model/heat_pipe.png` |
+| heat pipe item model | `assets/pneumaticcraft/models/item/heat_pipe.json` |
+| heat sink blockstate | `assets/pneumaticcraft/blockstates/heat_sink.json` |
+| heat sink model | `assets/pneumaticcraft/models/block/heat_sink.json` |
+| heat sink texture | `assets/pneumaticcraft/textures/pnc_model/heatsink.png` |
+| heat sink item model | `assets/pneumaticcraft/models/item/heat_sink.json` |
+| loot tables | `data/pneumaticcraft/loot_table/blocks/heat_{pipe,sink}.json` |
+
+Written here: the two `horizon/block` declarations (the pipe a stone template with the six
+`down/up/north/south/east/west` booleans, the `occludes` property the tubes also declare, and a
+64-entry shape table of the core plus one 4-px arm per connected side; the sink a stone
+template with the six-way `facing` and its 8-px slab), their 26.3 item definitions and
+creative-tab entries. The loot tables lose their `copy_name`/`copy_components` functions like
+every other carried one (the `pneumaticcraft:upgrades` component is not registered).
+
+Not carried: the recipes (`heat_pipe` needs `thermal_lagging` and the
+`#pneumaticcraft:heat_pipe_conductors` tag, `heat_sink` needs `compressed_iron` and copper
+ingots - none ported), the `heat_pipe_conductors` item tag (only the recipe reads it), and
+`heat_pipe_end.png` (no carried model references it).
+
+`tools/assemble_content.py` now writes **117** carried files (was 102).
+
+## Slice 17 - the vortex tube
+
+Carried byte-for-byte from the same jar:
+
+| What | Jar path |
+|---|---|
+| blockstate (the facing rotations plus the six tube arms) | `assets/pneumaticcraft/blockstates/vortex_tube.json` |
+| block model (Blockbench) | `assets/pneumaticcraft/models/block/vortex_tube.json` |
+| texture | `assets/pneumaticcraft/textures/pnc_model/vortex_tube.png` |
+| item model | `assets/pneumaticcraft/models/item/vortex_tube.json` |
+| loot table | `data/pneumaticcraft/loot_table/blocks/vortex_tube.json` (the functions removed as above) |
+
+Written here: the `horizon/block` declaration (a stone template with the six-way `facing` and the six connection booleans its blockstate draws the tube arms from; the block's 44-box voxel shape is over the declaration's 16-box limit, so the template's full cube stays), the 26.3 item definition and a creative-tab entry.
+
+Not carried: the recipe (it needs compressed-iron parts and a pressure tube, which the item chain does not port yet).
+
+`tools/assemble_content.py` now writes **124** carried files (was 117).
+
+## Slice 18 - the thermal compressor
+
+Carried byte-for-byte from the same jar:
+
+| What | Jar path |
+|---|---|
+| blockstate (the single static variant) | `assets/pneumaticcraft/blockstates/thermal_compressor.json` |
+| block model (Blockbench) | `assets/pneumaticcraft/models/block/thermal_compressor.json` |
+| texture | `assets/pneumaticcraft/textures/pnc_model/thermal_compressor.png` |
+| the generic frame the model also draws | `assets/pneumaticcraft/textures/block/generic/frame.png` |
+| item model | `assets/pneumaticcraft/models/item/thermal_compressor.json` |
+| loot table | `data/pneumaticcraft/loot_table/blocks/thermal_compressor.json` (the functions removed as above) |
+
+Written here: the `horizon/block` declaration (a stone template with no state property of its own - upstream's blockstate is the single `""` variant, only waterlogging is added, and its 19-box voxel shape is over the declaration's 16-box limit so the template's full cube stays), the 26.3 item definition and a creative-tab entry.
+
+Not carried: the recipe (it needs an air compressor, compressed iron and a pressure tube, which the item chain does not port yet).
+
+`tools/assemble_content.py` now writes **132** carried files (was 124).
+
+## Slice 19 - the refinery
+
+Carried byte-for-byte from the same jar:
+
+| What | Jar path |
+|---|---|
+| controller blockstate (the facing rotations) | `assets/pneumaticcraft/blockstates/refinery.json` |
+| output blockstate (the facing rotations) | `assets/pneumaticcraft/blockstates/refinery_output.json` |
+| controller block model (Blockbench) | `assets/pneumaticcraft/models/block/refinery.json` |
+| output block model (Blockbench) | `assets/pneumaticcraft/models/block/refinery_output.json` |
+| texture (both models draw it) | `assets/pneumaticcraft/textures/pnc_model/refinery.png` |
+| item models | `assets/pneumaticcraft/models/item/refinery{,_output}.json` |
+| loot tables | `data/pneumaticcraft/loot_table/blocks/refinery{,_output}.json` (the functions removed as above) |
+
+Written here: the two `horizon/block` declarations (a stone template each with the four-way
+horizontal `facing`; both voxel shapes - 34 boxes for the controller, 33 for the output - are over
+the declaration's 16-box limit, so the template's full cube stays), their 26.3 item definitions
+and creative-tab entries.
+
+Not carried: the crafting recipes (the refinery needs a small tank and reinforced stone slabs,
+the output glass and a diamond - none of those item chains are ported), and the refining recipe
+JSONs (`data/pneumaticcraft/recipe/refinery/oil_{2,3,4}.json`): their `pneumaticcraft:refinery`
+recipe type is Java code the pin has no serializer for, so the three recipes live in the Rust
+rule table (`src/refinery.rs`) with their exact values, and the `c:crude_oil` tag is matched by
+its member (`pneumaticcraft:oil`).
+
+`tools/assemble_content.py` now writes **145** carried files (was 132).
+
+## Slice 20 - the thermopneumatic processing plant
+
+| Kind | File |
+|---|---|
+| blockstate (the four facing rotations) | `assets/pneumaticcraft/blockstates/thermopneumatic_processing_plant.json` |
+| block model (Blockbench) | `assets/pneumaticcraft/models/block/thermopneumatic_processing_plant.json` |
+| texture | `assets/pneumaticcraft/textures/pnc_model/thermopneumatic_processing_plant.png` |
+| item model | `assets/pneumaticcraft/models/item/thermopneumatic_processing_plant.json` |
+| loot table | `data/pneumaticcraft/loot_table/blocks/thermopneumatic_processing_plant.json` (the functions removed as above) |
+
+Written here: the `horizon/block` declaration (a stone template with the four-way horizontal
+`facing`; the block's 34-box voxel shape is over the declaration's 16-box limit, so the
+template's full cube stays), the 26.3 item definition and the creative-tab entry.
+
+Not carried: the crafting recipe (it needs compressed iron and a printed circuit board, none
+of that item chain is ported), and the 24 `thermo_plant` recipe JSONs
+(`data/pneumaticcraft/recipe/thermo_plant/*.json`): their `pneumaticcraft:thermo_plant` recipe
+type is Java code the pin has no serializer for, so the recipes live in the Rust rule table
+(`src/thermopneumatic.rs`) with their exact values, and each tag is matched by the members the
+jar carries for it (e.g. `c:lpg` -> `pneumaticcraft:lpg`).
+
+`tools/assemble_content.py` now writes **152** carried files (was 145).
+
+## Slice 21 - the fluid mixer
+
+| Kind | File |
+|---|---|
+| blockstate (facing rotations + the four tube arms) | `assets/pneumaticcraft/blockstates/fluid_mixer.json` |
+| block model (Blockbench) | `assets/pneumaticcraft/models/block/fluid_mixer.json` |
+| texture | `assets/pneumaticcraft/textures/pnc_model/fluid_mixer.png` |
+| item model | `assets/pneumaticcraft/models/item/fluid_mixer.json` |
+| loot table | `data/pneumaticcraft/loot_table/blocks/fluid_mixer.json` (the functions removed as above) |
+| glycerol item model + texture | `assets/pneumaticcraft/models/item/glycerol.json`, `assets/pneumaticcraft/textures/item/glycerol.png` |
+
+Written here: the `horizon/block` declaration (a stone template with the four-way horizontal
+`facing` plus the four tube-connection booleans the blockstate draws arms from; the block's
+48-box voxel shape is over the declaration's 16-box limit, so the template's full cube stays),
+the 26.3 item definitions (the mixer and glycerol) and the creative-tab entries.
+
+Not carried: the crafting recipe (it needs `turbine_rotor`, `small_tank` and
+`reinforced_brick_wall`, none ported), and the two `fluid_mixer` recipe JSONs
+(`data/pneumaticcraft/recipe/fluid_mixer/*.json`): their `pneumaticcraft:fluid_mixer` recipe
+type is Java code the pin has no serializer for, so the recipes live in the Rust rule table
+(`src/fluid_mixer.rs`) with their exact values, and each tag is matched by the members the jar
+carries for it (`c:plantoil` -> `pneumaticcraft:vegetable_oil`, `c:ethanol` ->
+`pneumaticcraft:ethanol`).
+
+`tools/assemble_content.py` now writes **163** carried files (was 152).

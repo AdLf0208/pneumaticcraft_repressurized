@@ -204,3 +204,246 @@ item holds >= 0.1 bar; `interactLivingEntity` measures an `IManoMeasurable` enti
 The item id is `pneumaticcraft:manometer` (`ModItems.MANOMETER`); `pneumaticcraft:pressure_gauge`
 is the plain crafting component ("Pressure Gauge") the manometer and the pressure-gauge module
 are made from - the earlier gap line's "pressure gauge" was that component, not the tool.
+
+## Slice 17 - the vortex tube (read 2026-12-21 for 0.2.16)
+
+Upstream `https://github.com/TeamPneumatic/pnc-repressurized`, branch `1.21`, commit
+`0206d0095c7a18e130f549629481e1cd084a51ba` (2026-12-06), cloned to a scratch directory for this
+job and deleted after the findings were recorded; nothing from it is copied into the port.
+
+Files read: `common/block/entity/heat/VortexTubeBlockEntity.java`,
+`common/block/VortexTubeBlock.java`, `common/block/entity/AbstractAirHandlingBlockEntity.java`,
+`common/block/entity/IHeatExchangingTE.java`,
+`common/heat/{HeatExchangerLogicTicking,HeatExchangerLogicAmbient}.java`,
+`common/block/entity/AbstractPneumaticCraftBlockEntity.java` (`defaultServerTick`),
+`common/registry/{ModBlocks,ModBlockEntityTypes}.java`.
+
+Behaviours extracted (not code copied):
+
+- the vortex tube is an `AbstractAirHandlingBlockEntity` with one `MachineAirHandler(TIER_TWO, 2000)`;
+  `canConnectPneumatic(side)` is `side != rotation && side != rotation.getOpposite()`, so four
+  sides take air and the two ends are the heat sides;
+- its block entity holds three exchangers: the hot one (the block's default, saved as the base heat
+  exchanger), the cold one (`coldHeat`), and a connecting one (`connector`). Hot and cold have
+  thermal resistance 0.01, the connector 100, and the connector is connected to both;
+- `getHeatExchanger(dir)`: the hot exchanger for `dir == null` or `rotation.opposite()`, the cold
+  one for `rotation`, `null` otherwise;
+- `tickServer`: the air handler's tick (dispersion + overpressure; no leak side is ever set, so the
+  vortex never vents), the default hot exchanger's tick, then the connector's, the cold's, then
+  `usedAir = (int)(pressure * 10)` is spent and `usedAir / 10` kelvin is added to the hot exchanger
+  and removed from the cold one;
+- each exchanger's tick exchanges with its connected exchangers at upstream's capped pairwise rule,
+  divided by the number of ticking exchangers, so a node's total dispersal is constant;
+- the block state carries the six connection booleans (air-handler capability presence), a six-way
+  `facing` and waterlogging.
+
+## Slice 18 - the thermal compressor (read 2026-12-21 for 0.2.17)
+
+Upstream `https://github.com/TeamPneumatic/pnc-repressurized`, branch `1.21`, commit
+`0206d0095c7a18e130f549629481e1cd084a51ba` (2026-12-06), cloned to
+`/tmp/opencode/pneumaticcraft-upstream/` for this job and deleted after the findings were
+recorded; nothing from it is copied into the port.
+
+Files read: `common/block/entity/compressor/ThermalCompressorBlockEntity.java`,
+`common/block/ThermalCompressorBlock.java`,
+`common/block/entity/{AbstractAirHandlingBlockEntity,AbstractPneumaticCraftBlockEntity}.java`,
+`common/block/AbstractPneumaticCraftBlock.java`,
+`common/heat/{HeatExchangerLogicTicking,HeatExchangerLogicAmbient,HeatExchangerLogicConstant}.java`,
+`lib/PneumaticValues.java`, `api/pressure/PressureTier.java`.
+
+Behaviours extracted (not code copied):
+
+- the thermal compressor is an `AbstractAirHandlingBlockEntity` with one
+  `MachineAirHandler(TIER_ONE_HALF, 5000)` (danger 10 bar, critical 12);
+  `canConnectPneumatic(side)` is `side.getAxis() == Axis.Y`, so only up and down carry air,
+  and `tickServer` never sets a leak side (it does not vent);
+- four hull exchangers (`IHeatExchangerLogic[4]`, capacity 2), indexed by
+  `side.get2DDataValue()` (south 0, west 1, north 2, east 3), plus two connectors of thermal
+  resistance 200: `makeConnector(NORTH)` joins north and south, `makeConnector(EAST)` joins east
+  and west, and each hull exchanger is reciprocally connected to its connector;
+- `getHeatExchanger(dir)` is the dummy exchanger for a null side, `null` on the Y axis, and the
+  hull exchanger of `dir.get2DDataValue()` otherwise;
+- `tickServer`: the air handler's tick (dispersion, overpressure), then all four hull
+  exchangers tick, then (when the redstone controller runs) `connector1.tick()`,
+  `connector2.tick()`, `equaliseHeat(NORTH, generatePressure(NORTH))` and the same for `EAST`;
+- `airProduced(side)` is `|T(side) - T(opposite)| < 10 ? 0 : diff * AIR_GEN_MULTIPLIER`
+  (`AIR_GEN_MULTIPLIER = 0.05` mL per kelvin);
+- `generatePressure` accumulates per axis (`side.getAxis() == Axis.Z ? 1 : 0`) in a
+  `double[2]` and hands the handler the int part only while the carry is **above** 1.0;
+- `equaliseHeat` moves `airProduced / 5.0` kelvin from the hotter hull to the colder one;
+- the blockstate JSON is the single `""` variant: `ThermalCompressorBlock` declares no state
+  property of its own (`isRotatable` is false; only waterlogging is added), and its 19-box shape
+  is a static union.
+
+## Slice 19 - the refinery (read 2026-12-21 for 0.2.18)
+
+Upstream `https://github.com/TeamPneumatic/pnc-repressurized`, branch `1.21`, commit
+`0206d0095c7a18e130f549629481e1cd084a51ba` (2026-12-06), read from the existing checkout at
+`ports/_shared/upstream/pneumaticcraft/` (no new clone); nothing from it is copied into the port.
+
+Files read: `common/block/entity/processing/{RefineryControllerBlockEntity,RefineryOutputBlockEntity}.java`,
+`common/block/{RefineryControllerBlock,RefineryOutputBlock}.java`,
+`common/recipes/machine/RefineryRecipeImpl.java`, `api/crafting/recipe/RefineryRecipe.java`,
+`api/crafting/TemperatureRange.java`, `lib/PneumaticValues.java`, and the jar's
+`data/pneumaticcraft/recipe/refinery/{oil_2,oil_3,oil_4}.json`,
+`data/c/tags/fluid/crude_oil.json` and both blockstates.
+
+Behaviours extracted (not code copied):
+
+- the controller's input tank is `NORMAL_TANK_CAPACITY` = 16,000 mB, reached by
+  `getFluidHandler(dir)` on every side; each `refinery_output` has its own 16,000 mB tank,
+  returned raw from below (fill and drain) and wrapped elsewhere (drain only);
+- the controller discovers its outputs from the first `refinery_output` block entity beside
+  it (never below, `DirectionUtil.VALUES` order), then upward while the block above is one;
+- the recipe is the one with the most outputs among those with `outputs.size() <= outputCount`
+  and whose `SizedFluidIngredient` matches the input tank (so the tank must hold at least the
+  input's 10 mB); the carried recipes are `oil_2` (diesel 4, lpg 2), `oil_3` (diesel 2,
+  kerosene 3, lpg 2) and `oil_4` (diesel 2, kerosene 3, gasoline 3, lpg 2), each 10 mB of
+  `c:crude_oil` at `temperature.min` 373 K;
+- `TemperatureRange.inRange(double)` truncates: `(int) temp >= min && (int) temp <= max`;
+- `progress = max(0, ((int) T - (min - 30)) / 30)`, capped at 5; it is added to `workTimer`
+  and removed from the heat exchanger as heat (`addHeat(-progress)`) every tick;
+- every whole 20 of the timer runs one batch: all recipe outputs must fill whole first
+  (a partial fill blocks and returns false), then the input drains 10 mB;
+- a failed simulate, fewer than two outputs or redstone refusal reset the timer;
+- when the output count changes with a recipe live, `redistributeFluids` moves each tank's
+  fluid to the tank its recipe index wants, through temporary tanks so tanks can swap;
+- the output block finds its controller by walking down the output stack and then checking
+  below or horizontally; the controller fills outputs through the DOWN-face capability;
+- both blocks are horizontal-facing, rotatable, waterloggable, with an `IHeatExchangingTE`
+  heat exchanger each, no air handler, and a GUI menu the pin cannot show.
+
+## Slice 20 - the thermopneumatic processing plant (read 2026-12-22 for 0.2.19)
+
+Upstream `https://github.com/TeamPneumatic/pnc-repressurized`, branch `1.21`, commit
+`0206d0095c7a18e130f549629481e1cd084a51ba` (2026-12-06), read from the existing checkout at
+`ports/_shared/upstream/pneumaticcraft/` (no new clone); nothing from it is copied into the port.
+
+Files read: `common/block/entity/processing/ThermoPlantBlockEntity.java`,
+`common/block/ThermopneumaticProcessingPlantBlock.java`,
+`common/recipes/machine/ThermoPlantRecipeImpl.java`,
+`api/crafting/recipe/ThermoPlantRecipe.java`, `api/crafting/TemperatureRange.java`, and the jar's
+`data/pneumaticcraft/recipe/thermo_plant/*.json` (all 24), its `c:`/`pneumaticcraft:` fluid and
+item tag files, `assets/pneumaticcraft/blockstates/thermopneumatic_processing_plant.json` and
+the Patchouli entry `manufacturing/thermopneumatic_processing_plant.json`.
+
+Behaviours extracted (not code copied):
+
+- one block entity carries an `AbstractAirHandlingBlockEntity` air handler
+  (`PressureTier.TIER_ONE_HALF` danger 10 / critical 12, volume 3,000 mL), one heat exchanger
+  (`setThermalResistance(10)`), one input tank and one output tank of
+  `PneumaticValues.NORMAL_TANK_CAPACITY` (16,000 mB), one input and one output item slot;
+- `canConnectPneumatic(dir)`: `dir != getRotation().getOpposite() && dir != Direction.UP`;
+- a recipe matches when `Ingredient.test` passes the tank's fluid (the amount is ignored) and
+  the slot's item; a recipe with no item input needs an empty slot, one with no fluid input an
+  empty tank;
+- `tickServer` problem order: no recipe -> NO_RECIPE (progress reset); input tank below the
+  recipe's amount -> NOT_ENOUGH_FLUID; `T > max` -> TOO_HOT; `T < min` -> TOO_COLD; else the
+  redstone controller and the pressure gate (`pressure >= required` for a positive one);
+- `runOneCycle`: `speedBoost = min(2.5, T / min)`; `progressInc = speedBoost * speed * 100`
+  added to a 6,000-unit progress (`CRAFTING_TIME = 60 * 100`); air accrues
+  `airUsed * progressDivider * speedBoost * airUseMultiplier` where `airUsed = 50 * pressure`,
+  whole mL leaving the handler; the exchanger loses
+  `heatUsed(ambient) * speedBoost * 0.75 * progressDivider`; every whole 6,000 refines one
+  batch after BOTH outputs fit whole (fluid simulate + item insert simulate), then the input
+  tank drains and the input slot extracts the ingredient's first-stack count;
+- `ThermopneumaticFluidHandler`: a fill always goes to the input tank, a drain always comes
+  from the output tank, on every side; the item wrapper exposes slot 0 for insert and slot 1
+  for extract;
+- the block is horizontal-facing, rotatable, waterloggable, with no state property of its own
+  besides the facing.
+
+## Slice 21 - the fluid mixer (read 2026-12-23 for 0.2.20)
+
+Upstream `https://github.com/TeamPneumatic/pnc-repressurized`, branch `1.21`, commit
+`0206d0095c7a18e130f549629481e1cd084a51ba` (2026-12-06), read from the existing checkout at
+`ports/_shared/upstream/pneumaticcraft/` (no new clone); nothing from it is copied into the port.
+
+Files read: `common/block/entity/processing/FluidMixerBlockEntity.java`,
+`common/block/FluidMixerBlock.java`, `common/recipes/machine/FluidMixerRecipeImpl.java`,
+`api/crafting/recipe/FluidMixerRecipe.java`, `lib/PneumaticValues.java`,
+`api/pressure/PressureTier.java`, `common/block/entity/AbstractAirHandlingBlockEntity.java`,
+`common/block/entity/AbstractPneumaticCraftBlockEntity.java`,
+`common/block/AbstractPneumaticCraftBlock.java`, and the jar's
+`data/pneumaticcraft/recipe/fluid_mixer/{biodiesel,mix_obsidian}.json`,
+`data/c/tags/fluid/{plantoil,ethanol}.json`, `assets/pneumaticcraft/blockstates/fluid_mixer.json`,
+`assets/pneumaticcraft/models/{block,item}/fluid_mixer.json`,
+`data/pneumaticcraft/loot_table/blocks/fluid_mixer.json` and the Patchouli entry
+`manufacturing/fluid_mixer.json`.
+
+Behaviours extracted (not code copied):
+
+- one block entity carries an `AbstractAirHandlingBlockEntity` air handler
+  (`PressureTier.TIER_ONE` danger 5 / critical 7, volume `VOLUME_FLUID_MIXER` = 3,000 mL,
+  four upgrade slots), two input tanks and one output tank of
+  `PneumaticValues.NORMAL_TANK_CAPACITY` (16,000 mB), one output item slot; no heat exchanger;
+- `canConnectPneumatic(side)`: `side != Direction.UP && side != getRotation()` (the facing);
+- `FluidMixerRecipeImpl.matches`: both fluids satisfy the two ingredients in either order,
+  amounts ignored (it tests the plain `FluidIngredient`, not the sized one);
+- `findApplicableRecipe` is the first recipe whose fluids match; `searchRecipes` re-runs only
+  when a tank's fluid identity changes (`InputTank.onContentsChanged`);
+- progress branch (`craftingProgress < maxProgress`): with `pressure >= required` and
+  `takeInputIngredients(SIMULATE)`, `craftingProgress += 100 * (1 + min(p - required, 1.5f))`,
+  `didWork = true`, `airUsed += 2.5f * p`, and while `airUsed > 1f` the whole part leaves the
+  handler (`airUsed -= (int) airUsed`);
+- completion branch (`craftingProgress >= maxProgress`): no pressure check and no air, only
+  `hasOutputSpace()` and `takeInputIngredients(EXECUTE)`; the output fluid fills, the output
+  item inserts, and `craftingProgress -= maxProgress` (the overshoot stays);
+- `hasOutputSpace`: the output item insert (simulated) is empty and the output tank accepts the
+  whole fluid output (simulated);
+- `takeInputIngredients`: order-insensitive; drains each tank by its ingredient's amount and
+  answers true only when both drained fully;
+- `MixerFluidHandler.fill` routing: both inputs empty -> tank 1; only tank 2 empty -> tank 1
+  for the same fluid, tank 2 for a compatible one; only tank 1 empty -> tank 2 for the same
+  fluid, tank 1 for a compatible one; both occupied -> tank 1 then tank 2; drain always from
+  the output tank; every side reaches the handler;
+- the block is horizontal-facing with four tube-connection booleans, rotatable
+  (`reversePlacementRotation`), waterloggable, with a 48-box voxel shape.
+
+Where the rewrite differs: the menu/GUI is not ported (the harness readout is the readout);
+the 48-box shape is over the declaration's 16-box limit, so the stone template's full cube
+stays; waterlogging is not ported; the four connection booleans are declared but never written
+(the port writes no block state outside placement), so the tube arms never show; the redstone
+controller is not modelled (the campaign's general deviation); the crafting recipe is not
+carried (it needs `turbine_rotor`, `small_tank` and `reinforced_brick_wall`, none ported).
+
+## Slice 22 - the assembly controller, platform, drill and laser
+
+Source: `https://github.com/TeamPneumatic/pnc-repressurized`, branch `1.21` at
+`0206d0095c7a18e130f549629481e1cd084a51ba` (2026-12-06), read from the existing checkout (no new
+clone); nothing from it is copied into the port. Files read: `AssemblyControllerBlockEntity`,
+`AbstractAssemblyRobotBlockEntity`, `AssemblyDrillBlockEntity`, `AssemblyLaserBlockEntity`,
+`AssemblyPlatformBlockEntity`, `IAssemblyMachine`, `AssemblyProgram`, `ProgramDrill`,
+`ProgramLaser`, `AssemblyProgramItem`, `AssemblyRecipeImpl`, `AssemblyRecipe`, the four block
+classes, `PneumaticValues` and `BlockEntityConstants`.
+
+Behaviours extracted (not code copied):
+
+- the controller is an air handler of `PressureTier.TIER_ONE` (danger 5 / critical 7 bar) and
+  `VOLUME_ASSEMBLY_CONTROLLER` 2,000 mL, with one program slot and four upgrade slots; it runs
+  a program only at or above `MIN_PRESSURE_ASSEMBLY_CONTROLLER` 3.5 bar and spends
+  `USAGE_ASSEMBLING` 2 mL a tick whenever the program's `executeStep` answers "use air";
+- `findMachines` walks the controller's horizontally adjacent assembly machines (bounded by
+  twice the program's required machine count); a second machine of one type is a duplicate and
+  stops the system; the program names its required machines (platform + drill, or platform +
+  laser, plus the two IO units);
+- `canConnectPneumatic` on the controller is every side but UP;
+- a program item (`assembly_program_drill`/`_laser`) selects `ProgramDrill`/`ProgramLaser`;
+  their `executeStep` starts the robot when the platform holds a recipe input and otherwise
+  asks the IO units to move items;
+- the drill's six steps are home, hover, spin up, slow approach, hover with the head off and
+  the platform's stack replaced by the first matching drill recipe's output, home; the laser
+  runs 105 steps (a 100-step circle firing the beam) and transforms at step 104;
+- the arm moves each joint toward its target by `ASSEMBLY_IO_UNIT_ARM_SPEED` 1 degree a tick
+  (a tenth in slow mode); the drill head accelerates 1 a tick to 100;
+- the assembly recipes are `assembly_drill` / `assembly_laser` typed, `SizedIngredient` in,
+  `ItemStack` out, matched when the ingredient tests the stack and the count is at least the
+  recipe's.
+
+Where the rewrite differs: the two IO units are not carried (the platform's container is fed
+and emptied by the harness and automation instead); the menu/GUI is not ported; the robot
+renderer is the client half and is not carried; the controller's upgrade slots and their speed
+multiplier are not carried; the arm timing is derived from upstream's angle table at the arm
+speed (the renderer that draws the arm is the client half); the controller's four connection
+booleans are declared but never written; the 44-box (drill/laser) and the platform's 10-box
+shapes are over the declaration's 16-box limit, so the stone template's full cube stays.
