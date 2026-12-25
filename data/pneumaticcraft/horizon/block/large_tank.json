@@ -1,0 +1,22 @@
+{
+  "default_state": {
+    "down": "false",
+    "up": "false"
+  },
+  "item": true,
+  "properties": {
+    "explosion_resistance": 10.0,
+    "hardness": 3.0,
+    "requires_tool": true,
+    "sounds": "minecraft:iron_block"
+  },
+  "state_properties": {
+    "down": {
+      "type": "boolean"
+    },
+    "up": {
+      "type": "boolean"
+    }
+  },
+  "template": "minecraft:stone"
+}

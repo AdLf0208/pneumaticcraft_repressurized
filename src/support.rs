@@ -17,6 +17,7 @@ use crate::assembly;
 use crate::charging;
 use crate::flow;
 use crate::fluid_mixer;
+use crate::fluid_tank;
 use crate::gauge;
 use crate::heat::{self, Exchanger};
 use crate::junction::{self, Axis, Channel};
@@ -44,7 +45,7 @@ use mod_api::{
     ExplosionInteraction, ExplosionSettings, FLUIDS, Flow, FluidResource, FluidStack, GameMode,
     Hand, Host, HostBlockStates, HostSide, HostTransaction, Identifier, InteractionResult,
     InventoryTickEvent, IsSignalSourceEvent, ItemPart, ItemStack, LevelHost, LevelRef, LevelSide,
-    LevelWriteHost, ModEnergyBuffer, ModFluidTanks, NeighborChangedEvent, NeighbourUpdate,
+    LevelTicksHost, ModEnergyBuffer, ModFluidTanks, NeighborChangedEvent, NeighbourUpdate,
     OnItemUseFirstEvent, PlayerRef, RandomSource, Registrar, RegistrationContext,
     RunModCommandEvent, ServerHost, StateForPlacementEvent, Tag, Text, UseItemEvent,
     UseItemOnEvent,
@@ -129,6 +130,11 @@ const PLANT_OUTPUT_SLOT: u32 = 1;
 pub(crate) const FLUID_MIXER: &str = "pneumaticcraft:fluid_mixer";
 /// The mixer's block entity type (`ModBlockEntityTypes.FLUID_MIXER`).
 const FLUID_MIXER_TYPE: &str = "fluid_mixer";
+/// The four storage/transport tanks' one shared block-entity type, slice 23.
+const FLUID_TANK_TYPE: &str = "fluid_tank";
+/// The two vertical connection properties on the four tanks (`FluidTankBlock`).
+const PROP_UP: &str = "up";
+const PROP_DOWN: &str = "down";
 /// The mixer's one output slot (`FluidMixerBlockEntity.outputInv`).
 const MIXER_OUTPUT_SLOT: u32 = 0;
 /// The most items one slot holds (the pin validates the real maximum on writes).
@@ -392,6 +398,16 @@ enum Pending {
         pos: [i32; 3],
         tank: refinery::Tank,
     },
+    /// Add `amount` mB of `fluid` to the first tank at `pos` (a vertical tank-stack
+    /// transfer: the sender took it out of its own tank, and the recipient's own tick
+    /// would overwrite a direct write).
+    TankAdd {
+        level: LevelRef,
+        pos: [i32; 3],
+        fluid: String,
+        amount: i32,
+        capacity: i32,
+    },
     /// Merge `patch` into the saved compound at `pos` (the assembly controller
     /// starting a robot's step: a write to another block entity inside a tick is
     /// lost otherwise).
@@ -463,6 +479,7 @@ pub(crate) fn apply_pending(side: mod_api::HostSide<'_>, level: LevelRef) {
             | Pending::SetEnergy { level, pos, .. }
             | Pending::Heat { level, pos, .. }
             | Pending::Tank { level, pos, .. }
+            | Pending::TankAdd { level, pos, .. }
             | Pending::Data { level, pos, .. }
             | Pending::Slot { level, pos, .. } => (*level, *pos),
         };
@@ -493,6 +510,22 @@ pub(crate) fn apply_pending(side: mod_api::HostSide<'_>, level: LevelRef) {
                 );
             }
             Pending::Tank { tank, .. } => set_tank(&mut patch, &tank),
+            Pending::TankAdd {
+                fluid,
+                amount,
+                capacity,
+                ..
+            } => {
+                let current = tank_at(&entity.data(&*host).unwrap_or_default(), 0, capacity);
+                if fluid_tank::fluid_compatible(Some(&fluid), current.fluid.as_deref()) {
+                    let combined = refinery::Tank::of(
+                        current.fluid.or(Some(fluid)),
+                        current.amount.saturating_add(amount).min(capacity),
+                        capacity,
+                    );
+                    set_tank_at(&mut patch, 0, &combined, 1);
+                }
+            }
             Pending::Data { patch: data, .. } => patch = data,
             Pending::Slot { slot, stack, .. } => {
                 // Item slots are not part of the saved compound: the write is a
@@ -663,7 +696,7 @@ type RedstoneKey = (String, [i32; 3]);
 /// The best redstone signal each tube last received: key -> 0..15.
 ///
 /// The regulator's threshold reads it, and only a `neighbor_changed` hook is handed a
-/// host with the signal reads (`LevelWriteHost`), so that hook publishes here and the
+/// host with the signal reads (`LevelTicksHost`), so that hook publishes here and the
 /// tube's own tick reads it back. Same pattern as [`MODULE_SIGNALS`], the other direction.
 static REDSTONE_LEVELS: Mutex<Vec<(RedstoneKey, i32)>> = Mutex::new(Vec::new());
 
@@ -898,7 +931,6 @@ pub(crate) fn declare(registrar: &mut dyn Registrar, context: &RegistrationConte
             inputs: vec![PLANT_INPUT_SLOT as usize],
             outputs: vec![PLANT_OUTPUT_SLOT as usize],
             menu: None,
-            facing: None,
         },
     );
     if let Err(error) = registrar.block_entity_part(&thermo_type, ThermoPlantPart) {
@@ -922,10 +954,34 @@ pub(crate) fn declare(registrar: &mut dyn Registrar, context: &RegistrationConte
             inputs: Vec::new(),
             outputs: vec![MIXER_OUTPUT_SLOT as usize],
             menu: None,
-            facing: None,
         },
     );
     if let Err(error) = registrar.block_entity_part(&mixer_type, FluidMixerPart) {
+        context.refuse(&error.to_string());
+    }
+    // The four storage/transport tanks: one block-entity type over all four sizes
+    // (the capacity comes from the block id, as upstream's `FluidTankBlock.Size`),
+    // one fluid tank reached on every face, and the two fluid-item slots.
+    let tank_type = registrar
+        .block_entity_type(FLUID_TANK_TYPE)
+        .blocks(&["small_tank", "medium_tank", "large_tank", "huge_tank"])
+        .build();
+    for (block, capacity) in fluid_tank::TANKS {
+        let key = registrar.block_key(block);
+        registrar.block_fluids(&key, tank_fluids(capacity));
+        registrar.block_container(
+            &key,
+            ModContainer {
+                // Upstream's 2-slot inventory (`INPUT_SLOT` 0, `OUTPUT_SLOT` 1).
+                slots: 2,
+                faces: std::array::from_fn(|_| vec![0, 1]),
+                inputs: vec![0],
+                outputs: vec![1],
+                menu: None,
+            },
+        );
+    }
+    if let Err(error) = registrar.block_entity_part(&tank_type, FluidTankPart) {
         context.refuse(&error.to_string());
     }
     // The assembly system: a controller (its air handler and program slot), a platform
@@ -956,7 +1012,6 @@ pub(crate) fn declare(registrar: &mut dyn Registrar, context: &RegistrationConte
             inputs: vec![PROGRAM_SLOT as usize],
             outputs: vec![PROGRAM_SLOT as usize],
             menu: None,
-            facing: None,
         },
     );
     let platform_key = registrar.block_key(ASSEMBLY_PLATFORM);
@@ -971,7 +1026,6 @@ pub(crate) fn declare(registrar: &mut dyn Registrar, context: &RegistrationConte
             inputs: vec![PLATFORM_SLOT as usize],
             outputs: vec![PLATFORM_SLOT as usize],
             menu: None,
-            facing: None,
         },
     );
     let drill_key = registrar.block_key(ASSEMBLY_DRILL);
@@ -1025,7 +1079,6 @@ pub(crate) fn declare(registrar: &mut dyn Registrar, context: &RegistrationConte
             inputs: vec![CHARGE_SLOT as usize],
             outputs: vec![CHARGE_SLOT as usize],
             menu: None,
-            facing: None,
         },
     );
     registrar.block_part(station_key, StationBlockPart);
@@ -1085,7 +1138,6 @@ pub(crate) fn battery() -> ModEnergyBuffer {
         max_extract: ENERGY_CAPACITY,
         insert_faces: [true; 6],
         extract_faces: [true; 6],
-        facing: None,
     }
 }
 
@@ -1125,6 +1177,18 @@ pub(crate) fn fluid_mixer_tanks() -> ModFluidTanks {
     tanks.faces = std::array::from_fn(|_| vec![0, 1, 2]);
     tanks.inputs = vec![0, 1];
     tanks.outputs = vec![2];
+    tanks
+}
+
+/// One tank of `capacity` mB reached on every face, for each of the four storage tanks
+/// (`AbstractFluidTankBlockEntity.getFluidHandler` returns the same `StackableTank` for
+/// every side; the vertical compatibility rule lives in the tick and the wrench).
+pub(crate) fn tank_fluids(capacity: i32) -> ModFluidTanks {
+    let mut tanks = ModFluidTanks::default();
+    tanks.tanks = vec![capacity];
+    tanks.faces = std::array::from_fn(|_| vec![0]);
+    tanks.inputs = vec![0];
+    tanks.outputs = vec![0];
     tanks
 }
 
@@ -1255,9 +1319,9 @@ impl BlockPart for TubeBlockPart {
 
     /// Record the best redstone signal this tube receives, for the regulator's threshold
     /// (`AbstractRedstoneReceivingModule.onNeighborBlockUpdate`): only this hook is handed a
-    /// host with the signal reads (`LevelWriteHost`), so it publishes and the tube's own tick
+    /// host with the signal reads (`LevelTicksHost`), so it publishes and the tube's own tick
     /// reads it back.
-    fn neighbor_changed(&self, level: &mut dyn LevelWriteHost, event: &mut NeighborChangedEvent) {
+    fn neighbor_changed(&self, level: &mut dyn LevelTicksHost, event: &mut NeighborChangedEvent) {
         let pos = [event.pos.x, event.pos.y, event.pos.z];
         let signal = level.best_neighbor_signal(pos);
         publish_redstone(event.dimension.key().id(), pos, signal);
@@ -1593,6 +1657,34 @@ impl BlockEntityPart for FluidMixerPart {
     }
 }
 
+/// The four storage/transport tanks' behaviour (`AbstractFluidTankBlockEntity`).
+pub(crate) struct FluidTankPart;
+
+#[mod_api::horizon_part]
+impl BlockPart for FluidTankPart {}
+
+#[mod_api::horizon_part]
+impl BlockEntityPart for FluidTankPart {
+    /// `EntityBlock.newBlockEntity`: a fresh tank starts empty.
+    fn block_entity(
+        &self,
+        _level: LevelSide,
+        _event: &mut BlockEntityEvent<'_>,
+    ) -> Option<Compound> {
+        Some(Compound::new())
+    }
+
+    /// `EntityBlock.getTicker`: a tank ticks on the server.
+    fn block_entity_ticks(&self, _host: &dyn Host, event: &mut BlockEntityTicksEvent<'_>) {
+        event.ticks = true;
+    }
+
+    /// One server tick of the tank: the vertical transfer along a connected stack.
+    fn block_entity_tick(&self, host: &mut dyn ServerHost, event: &mut BlockEntityTickEvent<'_>) {
+        fluid_tank_tick(host, event);
+    }
+}
+
 /// The assembly controller's behaviour (`AssemblyControllerBlockEntity`): the air
 /// handler, the program slot and the machine discovery that drives the robots.
 pub(crate) struct ControllerPart;
@@ -1829,6 +1921,29 @@ fn wrench_click(host: &mut dyn ServerHost, click: &BlockClick<'_>) -> Option<Int
     let player = host.player(click.player)?;
     let level = player.level(&*host)?;
     let id = level.block(&*host, click.pos)?.id(&*host);
+    // `FluidTankBlock.onWrenched`: a sneak click dismantles as any PNC block does,
+    // a plain click toggles the up/down connection on the half that was hit.
+    if fluid_tank::capacity(&id).is_some() {
+        let creative = player.game_mode(&*host) == Some(GameMode::Creative);
+        let spend = match charging::wrench_use(item_air(stack), creative) {
+            charging::WrenchUse::Refused => return Some(InteractionResult::Fail),
+            charging::WrenchUse::Allowed { spend } => spend,
+        };
+        let sneaking = host
+            .entity(click.player_entity_id as u32)
+            .and_then(|entity| entity.is_shift_key_down(&*host))
+            .unwrap_or(false);
+        let result = if sneaking {
+            dismantle(host, level, click.pos, &id, player);
+            Some(InteractionResult::SuccessServer)
+        } else {
+            tank_toggle(host, level, click)
+        };
+        if result.is_some() {
+            spend_held_air(host, click, spend);
+        }
+        return result;
+    }
     let kind = HandlerKind::of(&id)?;
     // `PneumaticWrenchItem.onItemUseFirst`: the mod action needs more than 0.1 bar.
     // Below it upstream falls back to a vanilla rotation of the block state; this port
@@ -3432,6 +3547,257 @@ fn set_tank(nbt: &mut Compound, tank: &refinery::Tank) {
         Tag::Int(tank.amount.clamp(0, tank.capacity)),
     );
     nbt.insert("fluids".into(), Tag::List(vec![Tag::Compound(entry)]));
+}
+
+// ---------------------------------------------------------------------------
+// The storage/transport tanks (slice 23)
+// ---------------------------------------------------------------------------
+
+/// The fluid capacity of a fluid block, for the harness's `fluid`/`drain` replies.
+fn tank_capacity_at(host: &dyn Host, level: LevelRef, pos: [i32; 3]) -> i32 {
+    let id = level
+        .block(host, pos)
+        .map(|block| block.id(host))
+        .unwrap_or_default();
+    if let Some(capacity) = fluid_tank::capacity(&id) {
+        return capacity;
+    }
+    match id.as_str() {
+        REFINERY | REFINERY_OUTPUT => refinery::TANK_CAPACITY,
+        THERMO_PLANT => thermopneumatic::TANK_CAPACITY,
+        _ => fluid_mixer::TANK_CAPACITY,
+    }
+}
+
+/// Upstream's `FluidTankBlock` connection property for a vertical side.
+fn tank_prop(dir: Direction) -> &'static str {
+    match dir {
+        Direction::Up => PROP_UP,
+        _ => PROP_DOWN,
+    }
+}
+
+/// A tank's `up`/`down` property as "true"/"false".
+fn tank_connected(host: &dyn Host, level: LevelRef, pos: [i32; 3], dir: Direction) -> bool {
+    level
+        .block_state(host, pos)
+        .and_then(|state| property(host, state, tank_prop(dir)))
+        .as_deref()
+        == Some("true")
+}
+
+/// Write a tank's `up`/`down` property with the flags that avoid neighbour shape
+/// recomputation (as the tubes' property writes do).
+fn set_tank_connected(host: &mut dyn ServerHost, pos: [i32; 3], dir: Direction, on: bool) {
+    let flags = (BlockUpdateFlags::CLIENTS | BlockUpdateFlags::KNOWN_SHAPE).bits();
+    host.set_block_property_with(
+        pos,
+        tank_prop(dir),
+        if on { "true" } else { "false" },
+        flags,
+    );
+}
+
+/// Upstream's `FluidStack.getFluidType().isLighterThanAir()` for the fluids this port
+/// declares: `pneumaticcraft:lpg` is the only gas among them, so everything else flows
+/// DOWN. Recorded as a deviation where a fluid's type is not exposed by the pin.
+fn lighter_than_air(fluid: &str) -> bool {
+    fluid.contains("lpg") || fluid.contains("hydrogen") || fluid.contains("helium")
+}
+
+/// One server tick of a storage tank (`AbstractFluidTankBlockEntity.tickServer`):
+/// if the tank is connected along the direction its fluid flows, send up to
+/// `capacity / 32` mB into the connected tank (queued at `level_tick_post`, as every
+/// cross-block-entity write must be here).
+fn fluid_tank_tick(host: &mut dyn ServerHost, event: &mut BlockEntityTickEvent<'_>) {
+    let Some(level) = level_in_place(host) else {
+        return;
+    };
+    let pos = event.pos;
+    let Some(capacity) = level
+        .block(&*host, pos)
+        .and_then(|block| fluid_tank::capacity(&block.id(&*host)))
+    else {
+        return;
+    };
+    let mut saved = std::mem::take(&mut event.entity.nbt);
+    let before = saved.clone();
+    let mut tank = tank_at(&saved, 0, capacity);
+    if tank.amount > 0 {
+        let dir = if lighter_than_air(tank.fluid.as_deref().unwrap_or("")) {
+            Direction::Up
+        } else {
+            Direction::Down
+        };
+        if tank_connected(&*host, level, pos, dir) {
+            let other_pos = offset(pos, dir);
+            let other_cap = level
+                .block(&*host, other_pos)
+                .and_then(|block| fluid_tank::capacity(&block.id(&*host)));
+            let opposite = match dir {
+                Direction::Up => Direction::Down,
+                _ => Direction::Up,
+            };
+            if let Some(other_cap) = other_cap
+                && tank_connected(&*host, level, other_pos, opposite)
+            {
+                let other_data = host
+                    .block_entity(level, other_pos)
+                    .and_then(|entity| entity.data(&*host))
+                    .unwrap_or_default();
+                let other = tank_at(&other_data, 0, other_cap);
+                if fluid_tank::fluid_compatible(tank.fluid.as_deref(), other.fluid.as_deref()) {
+                    let amount = fluid_tank::transfer_amount(capacity)
+                        .min(tank.amount)
+                        .min((other_cap - other.amount).max(0));
+                    if amount > 0 {
+                        let fluid = tank.fluid.clone();
+                        tank.amount -= amount;
+                        if tank.amount == 0 {
+                            tank.fluid = None;
+                        }
+                        set_tank_at(&mut saved, 0, &tank, 1);
+                        if let Some(fluid) = fluid {
+                            queue(Pending::TankAdd {
+                                level,
+                                pos: other_pos,
+                                fluid,
+                                amount,
+                                capacity: other_cap,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let changed = saved != before;
+    event.entity.nbt = saved;
+    *event.reply = if changed {
+        BlockEntityTickReply::Changed
+    } else {
+        BlockEntityTickReply::Unchanged
+    };
+}
+
+/// The connected tanks along `dir` from `pos`, in order outwards, for the wrench's
+/// compatibility check (`AbstractFluidTankBlockEntity.isNeighbourCompatible`).
+fn tank_chain(
+    host: &dyn Host,
+    level: LevelRef,
+    pos: [i32; 3],
+    dir: Direction,
+) -> Vec<Option<String>> {
+    let opposite = match dir {
+        Direction::Up => Direction::Down,
+        _ => Direction::Up,
+    };
+    let mut chain = Vec::new();
+    let mut at = pos;
+    for _ in 0..8 {
+        let Some(capacity) = level
+            .block(host, at)
+            .and_then(|block| fluid_tank::capacity(&block.id(host)))
+        else {
+            break;
+        };
+        let data = host
+            .block_entity(level, at)
+            .and_then(|entity| entity.data(host))
+            .unwrap_or_default();
+        chain.push(tank_at(&data, 0, capacity).fluid);
+        if !tank_connected(host, level, at, dir) {
+            break;
+        }
+        at = offset(at, dir);
+        if !tank_connected(host, level, at, opposite) {
+            break;
+        }
+    }
+    chain
+}
+
+/// Upstream's `FluidTankBlock.tryToggleConnection`: a wrench click on the upper or lower
+/// half of a tank connects it to the tank above or below, if their fluids are compatible.
+fn tank_toggle(
+    host: &mut dyn ServerHost,
+    level: LevelRef,
+    click: &BlockClick<'_>,
+) -> Option<InteractionResult> {
+    let pos = click.pos;
+    let capacity = fluid_tank::capacity(&level.block(&*host, pos)?.id(&*host))?;
+    let dir = if click.hit.point[1] - pos[1] as f64 >= 0.5 {
+        Direction::Up
+    } else {
+        Direction::Down
+    };
+    let other_pos = offset(pos, dir);
+    let opposite = match dir {
+        Direction::Up => Direction::Down,
+        _ => Direction::Up,
+    };
+    // Upstream's `getTankAt(worldPosition.relative(dir))` requires a tank neighbour,
+    // not an already-connected one: a plain click is what creates the connection.
+    fluid_tank::capacity(&level.block(&*host, other_pos)?.id(&*host))?;
+    if tank_connected(&*host, level, pos, dir) {
+        set_tank_connected(host, pos, dir, false);
+        set_tank_connected(host, other_pos, opposite, false);
+        return Some(InteractionResult::SuccessServer);
+    }
+    let data = host
+        .block_entity(level, pos)
+        .and_then(|entity| entity.data(&*host))
+        .unwrap_or_default();
+    let own = tank_at(&data, 0, capacity).fluid;
+    let chain = tank_chain(&*host, level, other_pos, dir);
+    let chain_refs: Vec<Option<&str>> = chain.iter().map(|f| f.as_deref()).collect();
+    if !fluid_tank::can_connect(own.as_deref(), &chain_refs) {
+        return None;
+    }
+    set_tank_connected(host, pos, dir, true);
+    set_tank_connected(host, other_pos, opposite, true);
+    Some(InteractionResult::SuccessServer)
+}
+
+/// `/pneumaticcraft info` on one of the four tanks: its tank, capacity and two vertical
+/// connection flags, over the usual readout line.
+fn fluid_tank_readout(
+    host: &dyn Host,
+    level: LevelRef,
+    pos: [i32; 3],
+    id: &str,
+    data: &Compound,
+    capacity: i32,
+) -> String {
+    let tank = tank_at(data, 0, capacity);
+    let up = tank_connected(host, level, pos, Direction::Up);
+    let down = tank_connected(host, level, pos, Direction::Down);
+    let sight = Sight {
+        id,
+        pos,
+        air: 0,
+        volume: 0,
+        energy: 0,
+        temperature: AMBIENT_TEMPERATURE,
+        active: "false",
+        links: None,
+        closed: None,
+        modules: None,
+        air2: None,
+        slot: None,
+        speed: None,
+        cold: None,
+        now: level.game_time(host).unwrap_or(0),
+    };
+    format!(
+        "{} tank={} x{}/{} up={} down={}",
+        sight.line(),
+        tank.fluid.as_deref().unwrap_or("empty"),
+        tank.amount,
+        capacity,
+        up,
+        down
+    )
 }
 
 /// Whether the block at `pos` is `id`.
@@ -5732,6 +6098,10 @@ fn readout(host: &mut dyn ServerHost, pos: [i32; 3]) -> String {
     if id == FLUID_MIXER {
         return fluid_mixer_readout(&*host, level, pos, &id, &data, entity);
     }
+    // The four storage tanks: one tank and the two vertical connection flags.
+    if let Some(capacity) = fluid_tank::capacity(&id) {
+        return fluid_tank_readout(&*host, level, pos, &id, &data, capacity);
+    }
     // The assembly blocks: the controller's program and status, the platform's held
     // stack, a robot's step.
     if AssemblyKind::of(&id).is_some() {
@@ -6173,11 +6543,12 @@ fn fill_fluid(host: &mut dyn ServerHost, pos: [i32; 3], fluid: &str, amount: i32
             break;
         }
     }
+    let capacity = tank_capacity_at(&*host, level, pos);
     let tank = host
         .block_entity(level, pos)
         .and_then(|entity| entity.data(&*host))
-        .map(|data| tank_at(&data, received, fluid_mixer::TANK_CAPACITY))
-        .unwrap_or_else(|| refinery::Tank::new(refinery::TANK_CAPACITY));
+        .map(|data| tank_at(&data, received, capacity))
+        .unwrap_or_else(|| refinery::Tank::new(capacity));
     format!(
         "filled {pos:?}: inserted {inserted} mB of {fluid}; tank {} x{}/{}",
         tank.fluid.as_deref().unwrap_or("empty"),
@@ -6238,15 +6609,20 @@ fn drain_fluid(host: &mut dyn ServerHost, pos: [i32; 3], amount: i32) -> String 
         return "no level".to_owned();
     };
     let want = u32::try_from(amount.max(0)).unwrap_or(0);
-    // The plant's output is its second tank; the mixer's is its third.
-    let index = if matches!(
-        handler_kind_at(&*host, level, pos),
-        Some(HandlerKind::FluidMixer)
-    ) {
+    // The plant's output is its second tank; the mixer's is its third; the four
+    // storage tanks have a single tank.
+    let id = level
+        .block(&*host, pos)
+        .map(|block| block.id(&*host))
+        .unwrap_or_default();
+    let index = if fluid_tank::capacity(&id).is_some() {
+        0
+    } else if id == FLUID_MIXER {
         2
     } else {
         1
     };
+    let capacity = tank_capacity_at(&*host, level, pos);
     let took = host
         .transaction(|host, tx| -> Result<u32, ()> {
             let Some(tanks) = level.capability(host, &FLUIDS, pos, None) else {
@@ -6261,8 +6637,8 @@ fn drain_fluid(host: &mut dyn ServerHost, pos: [i32; 3], amount: i32) -> String 
     let output = host
         .block_entity(level, pos)
         .and_then(|entity| entity.data(&*host))
-        .map(|data| tank_at(&data, index, fluid_mixer::TANK_CAPACITY))
-        .unwrap_or_else(|| refinery::Tank::new(fluid_mixer::TANK_CAPACITY));
+        .map(|data| tank_at(&data, index, capacity))
+        .unwrap_or_else(|| refinery::Tank::new(capacity));
     format!(
         "drained {pos:?}: took {took} mB; output {} x{}/{}",
         output.fluid.as_deref().unwrap_or("empty"),
