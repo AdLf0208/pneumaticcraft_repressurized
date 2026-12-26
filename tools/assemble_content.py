@@ -81,6 +81,9 @@ ASSEMBLY_LASER = "assembly_laser"
 ASSEMBLY_BLOCKS = (ASSEMBLY_CONTROLLER, ASSEMBLY_PLATFORM, ASSEMBLY_DRILL, ASSEMBLY_LASER)
 ASSEMBLY_PROGRAMS = ("assembly_program_drill", "assembly_program_laser")
 APHORISM_TILE = "aphorism_tile"
+# Slice 23: the four storage/transport tanks, one per metal tier.
+FLUID_TANKS = ("small_tank", "medium_tank", "large_tank", "huge_tank")
+TANK_TIERS = ("iron", "gold", "diamond", "netherite")
 # Slice 3+: the items the port adds by hand: the wrench and the tube modules (the safety
 # valve from slice 6, the pressure gauge from slice 7, the regulator from slice 8, the flow
 # detector from slice 9), slice 11's handheld manometer, slice 12's air canister and slice
@@ -216,6 +219,15 @@ CARRIED = [
     f"assets/{MOD}/models/item/{APHORISM_TILE}.json",
     f"assets/{MOD}/textures/block/{APHORISM_TILE}.png",
     f"assets/{MOD}/textures/block/{APHORISM_TILE}_border.png",
+    # Slice 23: the four tanks' blockstates, their twelve body/top/bottom models,
+    # the four inventory models, the shared texture, item models and loot tables.
+    *(f"assets/{MOD}/blockstates/{name}.json" for name in FLUID_TANKS),
+    *(f"assets/{MOD}/models/block/fluid_tank_{part}_{tier}.json" for part in ("body", "top", "bottom") for tier in TANK_TIERS),
+    *(f"assets/{MOD}/models/block/fluid_tank_inv_{tier}.json" for tier in TANK_TIERS),
+    f"assets/{MOD}/textures/pnc_model/fluid_tank.png",
+    f"assets/{MOD}/textures/block/generic/plain_base.png",
+    *(f"assets/{MOD}/models/item/{name}.json" for name in FLUID_TANKS),
+    *(f"data/{MOD}/loot_table/blocks/{name}.json" for name in FLUID_TANKS),
 ]
 
 # `defaultProps()`: `strength(3.0, 10.0).sound(METAL).mapColor(METAL)`; the
@@ -466,6 +478,20 @@ BLOCK_DECLARATIONS.update(
             "properties": PROPERTIES,
             "item": True,
         },
+        **{
+            # `FluidTankBlock`: the two vertical wrench-connection booleans.
+            name: {
+                "template": "minecraft:stone",
+                "state_properties": {
+                    "up": {"type": "boolean"},
+                    "down": {"type": "boolean"},
+                },
+                "default_state": {"up": "false", "down": "false"},
+                "properties": PROPERTIES,
+                "item": True,
+            }
+            for name in FLUID_TANKS
+        },
     }
 )
 
@@ -517,6 +543,9 @@ ITEM_DEFINITION.update(
 )
 ITEM_DEFINITION.update(
     {name: {"model": {"type": "minecraft:model", "model": f"{MOD}:item/{name}"}} for name in ITEMS}
+)
+ITEM_DEFINITION.update(
+    {name: {"model": {"type": "minecraft:model", "model": f"{MOD}:item/{name}"}} for name in FLUID_TANKS}
 )
 
 # The port's own items: a plain item on the stick template (no block behind it).
@@ -572,7 +601,7 @@ TAB = {
     "icon": f"{MOD}:flux_compressor",
     "items": [
         f"{MOD}:{name}"
-        for name in (*BLOCKS, *TUBES, JUNCTION, CHARGING_STATION, HEAT_PIPE, HEAT_SINK, VORTEX, THERMAL, REFINERY, REFINERY_OUTPUT, THERMO_PLANT, FLUID_MIXER, GLYCEROL, *ASSEMBLY_BLOCKS, *ASSEMBLY_PROGRAMS, APHORISM_TILE, *MODULES, "manometer", AIR_CANISTER, "speed_upgrade", "dispenser_upgrade")
+        for name in (*BLOCKS, *TUBES, JUNCTION, CHARGING_STATION, HEAT_PIPE, HEAT_SINK, VORTEX, THERMAL, REFINERY, REFINERY_OUTPUT, THERMO_PLANT, FLUID_MIXER, GLYCEROL, *ASSEMBLY_BLOCKS, *ASSEMBLY_PROGRAMS, APHORISM_TILE, *FLUID_TANKS, *MODULES, "manometer", AIR_CANISTER, "speed_upgrade", "dispenser_upgrade")
     ],
 }
 
@@ -580,6 +609,9 @@ TAB = {
 
 def upgrade_model(model: dict) -> dict:
     """A NeoForge model provider is not part of Horizon's asset root."""
+    if model.get("loader") == "pneumaticcraft:fluid_container_item":
+        # The tank item's fluid-level overlay is a client renderer; keep its base model.
+        model = model.get("base_model", {})
     if model.get("parent") == "neoforge:block/default":
         model["parent"] = "minecraft:block/block"
     return model
@@ -614,7 +646,7 @@ def main() -> None:
 
     for name in CARRIED:
         data = archive.read(name)
-        if "/models/block/" in name:
+        if "/models/block/" in name or "/models/item/" in name:
             data = (json.dumps(upgrade_model(json.loads(data)), indent=2) + "\n").encode()
         elif "/loot_table/blocks/" in name:
             data = (json.dumps(upgrade_loot(json.loads(data)), indent=2) + "\n").encode()

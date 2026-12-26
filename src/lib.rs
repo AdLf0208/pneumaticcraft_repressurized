@@ -31,6 +31,7 @@ pub mod assembly;
 pub mod charging;
 pub mod flow;
 pub mod fluid_mixer;
+pub mod fluid_tank;
 pub mod gauge;
 pub mod heat;
 pub mod junction;

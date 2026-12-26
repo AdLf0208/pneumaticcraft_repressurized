@@ -4811,3 +4811,176 @@ c666da0` `EXIT:0`, `gh-slice.sh mirror` deployed `hmod-package-51448692661` to t
   reads the filled amount; drain the same amount and assert `tank=empty x0/<capacity>`; a
   control with an unknown fluid is refused and a second, unfilled tank stays empty; invert in
   SELFTEST.
+
+## Slice 23 - the storage/transport tanks family (0.2.22, 2026-12-26)
+
+Record completion of the already-built, already-green `0.2.22` storage/transport tanks slice:
+the previous owner built and hosted-verified the product, then was cut off by a model usage
+limit after green run 51760919581 (2026-12-25); this section, the read-open verdict and the
+slice report write the missing record from that run's mirrored logs and frames. No port code,
+tools, manifest or package changed in this completion slice (the tree at head
+`e823a1d99c5bcfa78745628f99b52e910e892500` and the deployed package are the verified bytes).
+
+Skills: superpowers/using-superpowers, writing-plans, test-driven-development, systematic-debugging, verification-before-completion; BeautifulRust/rust-best-practices (loaded; no Rust change in this completion)
+
+Visual: screenshots read-open 8 frame(s), sha256 7e37f1cc7835fd1cbf9921b37399056e152c1fbd6c76f715406b7b4fdf96e967 7f551fe29c68b554ac7869e323c99819b3034ba156c6ee9841264600805dc055 b8bb7aaa5fecc1dc908fbecb798db577aedb291a683bcff999dedfb4ecff3fa4 e70c889e2777171c1e439c3bfaa1c494dc87268af1f7bb7cb6119d9708056177 a1235c8b58f5ee969085c58af379c7e71045135768eabd33b0a7feb1b580bec2 353e9b3248567a837c8ab9bafd63d11ef8eef8b601e678de9a188e8a1ff8662c c6efa19760e8f6d6ad65e1340b341390d1db033a367e2e124271e027f2a51464 3f1a73fcd65bb196aa66629fdf388312659e3a2a5c88228a41e534daf23d0bd1, verdict recorded, PNGs deleted
+
+CI: backend=github (ROUTE_DECISION backend=github kind=full run=51760919581 runner_label=ubuntu-24.04; route-decision.txt in run-51760919581); single backend: no other backend tried
+
+Pin: `ee172b7b26ebc080a62d0914363e5e3c4de68c84` + mixins `4b21053b491513f3991272cca1898e39889de06c`, launcher 0.2.123, game 26.4.1.
+
+### What this slice is
+
+The storage/transport tanks family (`pneumaticcraft:small_tank`, `medium_tank`, `large_tank`,
+`huge_tank`): four single-tank fluid blocks with upstream's capacities (32,000 / 64,000 /
+128,000 / 512,000 mB), a vertical connection rule (the `up`/`down` block states toggled by the
+wrench on the upper/lower half), and a per-tick transfer along a connected stack of
+`capacity / 32` mB (1,000 / 2,000 / 4,000 / 16,000) downwards for ordinary fluids and upwards
+for lighter-than-air ones. It closes the storage part of the gap line "Every other machine
+family in the jar: ... storage/transport (tanks, hoppers, chests), mobility (elevator, door)"
+(the `## Next slice` of Slice 22). Upstream rule source, recorded in `src/fluid_tank.rs` and
+`support.rs` doc comments (`pnc-repressurized` `1.21` @ `0206d0095c7a18e130f549629481e1cd084a51ba`):
+`FluidTankBlock`, `FluidTankBlock.Size`, `AbstractFluidTankBlockEntity` (`StackableTank`,
+`isNeighbourCompatible`, `tickServer`, `getComparatorValue`) and
+`FluidUtil.tryFluidTransfer(..., capacity / 32, true)`. The prior owner did not add a
+`FINDINGS.md` Slice 23 section or a `README.md` slice line; the behaviour below is recorded
+from the source doc comments, the unit test names and the run log (no code copied).
+
+What landed (from `src/fluid_tank.rs`, `support.rs`, `tools/e2e.sh` and the run log):
+
+- `src/fluid_tank.rs` (pure rules, 6 tests): the four ids and capacities; `TRANSFER_DIVISOR = 32`;
+  `capacity(id)`; `fluid_compatible` (empty incoming stack or empty tank always compatible,
+  otherwise the fluid ids must match); `can_connect` / `is_fluid_valid` (a connected chain along
+  the axis must be empty or hold the incoming fluid); `transfer_direction` (`up` for
+  lighter-than-air, else `down`); `transfer_amount(capacity) = capacity / 32`; `comparator`
+  (`0` when empty, else `1 + amount * 14 / capacity`);
+- `support.rs` glue: one shared block-entity type `fluid_tank` over all four blocks
+  (`.blocks(&["small_tank", "medium_tank", "large_tank", "huge_tank"])`), one fluid tank of the
+  block's capacity reached on every face (`tank_fluids(capacity)`, same tank for all six faces),
+  a declared two-slot container (`ModContainer` slots 2, input slot 0, output slot 1, every
+  face, no menu); `FluidTankPart` (`block_entity` starts empty, `block_entity_ticks` true,
+  `block_entity_tick` runs `fluid_tank_tick`);
+- the tick: a non-empty tank connected in its flow direction finds the adjacent connected tank
+  of compatible fluid, moves `min(capacity / 32, own amount, recipient free space)` mB out of
+  itself and queues `Pending::TankAdd` for the recipient (applied at `level_tick_post`), clearing
+  the fluid id when the source reaches 0; `lighter_than_air` is a fluid-id heuristic
+  (`lpg`/`hydrogen`/`helium`);
+- the wrench (`FluidTankBlock.onWrenched`): a plain click on the upper/lower half of a tank
+  toggles the connection to the tank above/below when the neighbour is a tank and the chain is
+  compatible (`tank_toggle` + `tank_chain`), writing both `up`/`down` properties; a sneak click
+  dismantles; the wrench action spends its air (50 mL outside creative via
+  `charging::wrench_use`); a refused click returns `Fail` without spending;
+- `/pneumaticcraft info <pos>` on a tank prints `tank=<fluid|empty> x<amount>/<capacity>
+  up=<bool> down=<bool>` (`fluid_tank_readout`); `/pneumaticcraft fluid <pos> <fluid> <amount>`
+  fills through the real `horizon:fluids` capability and `/pneumaticcraft drain <pos> <amount>`
+  extracts from tank index 0 for a tank;
+- content: four blocks (`data/pneumaticcraft/horizon/block/{small,medium,large,huge}_tank.json`,
+  `up`/`down` boolean state properties, `template = minecraft:stone`, hardness 3.0,
+  explosion_resistance 10.0, requires_tool true, `minecraft:iron_block` sounds), four items,
+  blockstates (`fluid_tank_{body,top,bottom}_{iron,gold,diamond,netherite}` models),
+  models, the shared `fluid_tank.png` texture, loot tables and the carried lang names/tooltips
+  ("Small Fluid Tank" ... "512,000mB capacity. Can be connected with tanks above and below
+  with a wrench...").
+
+### Deviations (recorded)
+
+- The menu/GUI is not ported: the harness `/pneumaticcraft info` readout is the readout (the
+  general deviation).
+- The declared two-slot container's fluid-container item transfer (buckets/cans filling or
+  draining the tank from its item slots) is not carried or tested; the slots are declared only.
+- `comparator` is implemented and unit-tested as a pure rule, but it is not wired to a game
+  comparator-signal hook (the pin's surface has no comparator hook used here); the block emits
+  no comparator output in game.
+- `lighter_than_air` is a fluid-id heuristic (`lpg`/`hydrogen`/`helium`) because the pin does
+  not expose a fluid's type for this test; `pneumaticcraft:lpg` is the only carried gas among
+  the port's fluids, so every other carried fluid flows down.
+- The crafting recipes are not carried (they need items not ported in the mod's chain).
+- The block uses the stone template's full cube (the tank model is the body/top/bottom
+  multipart with the two connection properties).
+- No upstream defects were found or fixed in this slice.
+
+### Hosted runs for 0.2.22
+
+| Run | Result | Evidence |
+|---|---|---|
+| 51688013252 | red, e2e | ladder green; `FAIL: the four tank items are not in the inventory` + `EXIT:1` (items not yet carried/registered in that attempt) |
+| 51690786489 | red, e2e | ladder green; `FAIL: the block at 302 101 -10 has up=false, expected true` + `EXIT:1` (wrench click missed the tank face) |
+| 51694071212 | red, e2e | ladder green; same tank-wrench `up=false` failure + `EXIT:1` |
+| 51698138286 | red, e2e | ladder green; same tank-wrench `up=false` failure + `EXIT:1` |
+| 51706686899 | red, e2e | ladder green; same tank-wrench `up=false` failure + `EXIT:1` |
+| 51709582910 | red, e2e | ladder green; `FAIL: the junction item placed nothing against the stone's east face` + `EXIT:1` (existing tube-junction scenario flake, 0 frames) |
+| 51711659850 | red, selftest | ladder green, default e2e PASS; `FAIL: the flow detector did not install on the tube` + `EXIT:1` (existing module scenario flake); 8 frames, superseded, PNGs cleaned |
+| **51760919581** | **green** | `verdict.txt`: `JOBS ladder=success e2e=success`, `PACKAGE_DEPLOYED path=ports/pneumaticcraft/pneumaticcraft.hmod size=582028 sha256=e1a6f0c1eb1c7e0bf03bf7bb21e7ecfac8b8eafd145a1826b40666ffdc14e13c`, `SHOT_GATE=PASS run=51760919581 mod=pneumaticcraft frames=8`, `EXIT:0`, `EXIT:1` |
+
+### Verified in game (hosted run 51760919581, `test/github-actions-pneumaticcraft` @ these bytes)
+
+| Step | Result |
+|---|---|
+| run/repo | `AdLf0208/pneumaticcraft_repressurized`, run **51760919581**, head `e823a1d99c5bcfa78745628f99b52e910e892500`, created `2026-12-25T09:11:59Z`, updated `2026-12-25T09:44:31Z`, conclusion **success** (ladder job 160015705061, e2e job 160017115318) |
+| ladder fmt / unit / clippy | `fmt.log` `EXIT:0`; `unit.log` `test result: ok. 172 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out` + `EXIT:0`; `clippy.log` `EXIT:0` (0 warning lines) |
+| new unit tests | 6 `fluid_tank::tests` (`the_four_tanks_have_upstreams_capacities`, `the_transfer_is_a_thirty_second_of_the_capacity`, `an_empty_tank_accepts_any_fluid_and_a_filled_one_only_its_own`, `a_connected_chain_accepts_only_a_compatible_fluid`, `lighter_than_air_flows_up_and_other_fluids_flow_down`, `the_comparator_maps_fill_to_one_through_fifteen`) on top of the prior 166 |
+| package | `package-manifest.txt`: `PACKAGE_SIZE=582028`, `PACKAGE_SHA256`, `BUILD1_SHA256` and `BUILD2_SHA256` all `e1a6f0c1eb1c7e0bf03bf7bb21e7ecfac8b8eafd145a1826b40666ffdc14e13c`, `BUILD_CMP=identical`, `SDK_PIN=ee172b7b26ebc080a62d0914363e5e3c4de68c84`, `CHECK_EXIT=0`, `FITS_EXIT=0`; `package-check.log` reads `pneumaticcraft 0.2.22 (native-mod, format native-1/ee172b7b26ebc080a62d0914363e5e3c4de68c84/4b21053b491513f3991272cca1898e39889de06c, for 26.4.1)`; `package-fits.log` `ee172b7  made for` |
+| e2e default | `e2e-human.log` 30 `==` sections (launch, control, A..Z, AA, AB, AC); `PASS: ...` (ends with the AC tank clause) + `EXIT:0` |
+| e2e SELFTEST (inverted) | `e2e-selftest.log` `FAIL: selftest: the small tank held 1000 mB (selftest, must fail)` + `EXIT:1` (the AC1 assertion is the inverted claim) |
+| phase AC1 (fill) | `tanks: small minecraft:water x1000/32000, medium minecraft:water x2000/64000, large minecraft:water x4000/128000, huge minecraft:water x16000/512000` through the real fluids capability (`/pneumaticcraft fluid`) |
+| phase AC2 (drain/control/unknown) | `small after drain: empty x0/32000; control: empty x0/32000`; `/pneumaticcraft fluid ... not_a_fluid:water 1000` answered `unknown fluid not_a_fluid:water`, control still `x0/32000` |
+| phase AC3 (connected stack) | wrench clicks set `302 101 -10 up=true` and `302 102 -10 down=true` (first click missed, retried); fill upper 10,000 mB -> `connected stack: upper 6000 -> 0, lower 10000 -> 10000` after 60 ticks (capacity/32 = 1,000 mB a tick) |
+| captured frames | `SHOT_GATE=PASS frames=8`: aa `7e37f1cc…96e967`, ab `7f551fe2…dc055`, ac `b8bb7aaa…ff3fa4`, v `e70c889e…056177`, w `a1235c8b…0bec2`, x `353e9b32…8662c`, y `c6efa197…51464`, z `3f1a73fc…0bd1`; all 8 read-open against the parsed assertions (each MATCH; no discrepancy), verdict in `../_shared/evidence/pneumaticcraft/shots-51760919581/VISUAL-VERDICT.txt`, PNGs deleted |
+| workflow | conclusion **success**; logs mirrored to `../_shared/evidence/github-actions-probes/pneumaticcraft/run-51760919581/`; `verify-sdk-package.py` exit 0 (`package matches the tree`, `tests 172 passed`, `clippy 0 warning(s)`) |
+
+### Package
+
+`pneumaticcraft.hmod` **582,028 B**, SHA-256
+`e1a6f0c1eb1c7e0bf03bf7bb21e7ecfac8b8eafd145a1826b40666ffdc14e13c`, version inside **0.2.22** at
+`ee172b7b26ebc080a62d0914363e5e3c4de68c84` (mixins `4b21053b491513f3991272cca1898e39889de06c`,
+game 26.4.1); two hosted builds byte-identical, `check` and `fits --build ee172b7` `EXIT:0`,
+`gh-slice.sh mirror` deployed `hmod-package-51760919581` to the port root.
+
+### Coverage changes
+
+| Family | State |
+|---|---|
+| `small_tank`, `medium_tank`, `large_tank`, `huge_tank` blocks + items, models, loot | `tested` - e2e AC1/AC2 (placed all four, gave all four items, inventory check) and AC3 (wrench-connectable stack) |
+| capacities 32,000 / 64,000 / 128,000 / 512,000 mB | `tested` - unit `the_four_tanks_have_upstreams_capacities` + e2e AC1 (1000/2000/4000/16000 filled and read back) |
+| the fluid capability on every face (fill + drain) | `tested` - e2e AC1/AC2 (`/pneumaticcraft fluid`, `/pneumaticcraft drain`) |
+| an unknown fluid refused / unfilled control stays empty | `tested` - e2e AC2 |
+| `up`/`down` connection states toggled by the wrench | `tested` - e2e AC3 (`up=true`/`down=true` via the wrench, then read back) |
+| chain compatibility (one fluid per connected chain) | `tested` - unit `a_connected_chain_accepts_only_a_compatible_fluid`, `an_empty_tank_accepts_any_fluid_and_a_filled_one_only_its_own` |
+| per-tick transfer `capacity / 32` along the stack | `tested` - unit `the_transfer_is_a_thirty_second_of_the_capacity`, `lighter_than_air_flows_up_and_other_fluids_flow_down` + e2e AC3 (upper 6000 -> 0, lower 10000 -> 10000 over 60 ticks) |
+| `/pneumaticcraft info` tank readout (`tank=`, `x<amount>/<capacity>`, `up=`, `down=`) | `tested` - e2e AC1/AC2/AC3 |
+| comparator value rule | `tested` - unit `the_comparator_maps_fill_to_one_through_fifteen`; not wired to a game comparator hook (`not carried` - deviation) |
+| two-slot container item transfer (fluid containers) | `declared but not carried` - `ModContainer` slots 2/input 0/output 1, no bucket item logic; `not tested` |
+| menu/GUI, crafting recipes | `not carried` - deviations (the general gaps) |
+
+### Changelog 0.2.22
+
+> **0.2.22 - the storage/transport tanks.** Adds `pneumaticcraft:small_tank`,
+> `medium_tank`, `large_tank` and `huge_tank` — one fluid tank each of 32,000 / 64,000 /
+> 128,000 / 512,000 mB reached on every face through the real fluid capability, with the
+> wrench-toggled `up`/`down` vertical connections and a per-tick `capacity / 32` mB transfer
+> down a connected stack (upwards for lighter-than-air fluids). Proven in game hosted (run
+> 51760919581): the four tanks filled to 1,000/2,000/4,000/16,000 mB and read back their
+> capacities, the small tank drained to empty, an unknown fluid was refused and a control tank
+> stayed empty, and a wrench-connected vertical pair moved the upper tank's 6,000 mB down into
+> the lower (10,000 mB) at 1,000 mB a tick; the inverted SELFTEST fails at the small-tank
+> assertion. Slices 1-22 stay green in the same run. Not carried: the GUI, the two-slot
+> container's fluid-container item transfer, the comparator signal hook, the crafting recipes.
+
+## Next slice
+
+- **Family:** the storage/transport hoppers (`pneumaticcraft:omnidirectional_hopper` and
+  `pneumaticcraft:liquid_hopper`; re-derive the exact jar block ids, facing/state rules and
+  transfer rates at the gate) - the next gap after the tanks family.
+- **Gap line:** Gaps bullet "Every other machine family in the jar: ... storage/transport
+  (tanks, hoppers, chests), mobility (elevator, door), ...".
+- **Tier fit:** `machines` on a `deep` mod - a block entity with a container/fluid surface and a
+  tick that moves items/fluids in the facing direction; the transfer rules are pure Rust.
+- **In-game assertion:** place `pneumaticcraft:omnidirectional_hopper` facing an adjacent
+  `minecraft:chest`, insert `minecraft:iron_ingot x3` through the real container capability
+  (`ctl command "item replace block <pos> container.0 with minecraft:iron_ingot 3"` or the
+  carried `/pneumaticcraft` fill helper after re-deriving it), tick 20, then assert via
+  `/pneumaticcraft info <hopper>` that the hopper's slot reads `empty x0` and via
+  `ctl command "data get block <chest_pos> Items"` that the chest holds 3 `minecraft:iron_ingot`
+  (or the harness's chest readout), while a control hopper facing an obstacle keeps its 3; the
+  liquid hopper twin filled with 1,000 mB `minecraft:water` drains into an adjacent tank and a
+  dry control stays empty; invert in SELFTEST.

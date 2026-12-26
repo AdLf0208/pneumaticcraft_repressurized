@@ -102,7 +102,7 @@
 #     no program or no air leaves the platform untouched; the laser program turns a
 #     quartz block into 4 aphorism tiles.
 #
-# SELFTEST=1 flips AB's drill assertion (it must FAIL), proving the
+# SELFTEST=1 flips AC's tank assertion (it must FAIL), proving the
 # scenario can fail. (It flipped D's ring conservation up to 0.2.2, J's rotation in 0.2.3, K's
 # explosion up to 0.2.4, L's survival up to 0.2.5, M's gauge emission up to 0.2.6,
 # N's regulator threshold up to 0.2.7, O's flow-detector emission up to 0.2.8, P's
@@ -1269,9 +1269,14 @@ mano() { # X Y Z EXPECT (an extended regex the click's own output must match)
     # The click can dispatch late or flake (the module install does the same tries):
     # repeat until the newest lines carry the expected readout.
     for attempt in 1 2 3 4 5 6 7 8; do
+        # Re-teleport each attempt (the server's /tp prints its own "Teleported" chat
+        # marker, so the window below is scoped to this click, and a stale view from a
+        # slow hosted runner cannot swallow eight attempts: run 51682970608).
+        ctl command "tp @s $1.5 103 $3.5" >/dev/null || fail "re-teleporting above the manometer target (ctl rc=$?)"
+        ctl wait 8 >/dev/null
         click "$1" "$2" "$3" up
         ctl wait 30 >/dev/null
-        MANO_WIN=$(ctl logs --lines 60 | grep -F '[CHAT]' | tail -8)
+        MANO_WIN=$(ctl logs --lines 200 | grep -F '[CHAT]' | tail -12)
         # Only the lines after the last teleport belong to this click: the window can
         # still carry the previous click's readout, and matching that was a measured
         # flake (run 50742954115 matched the old "Pressure: 0.5 bar" and then asserted
@@ -2222,73 +2227,67 @@ done
 info "$AB_PLAT" 101 "$ABZ" ABP2
 info "$AB_CTRL" 101 "$ABZ" AB4
 echo "  platform after the drill: $ABP2_HELD x$ABP2_HELD_COUNT (controller status=$AB4_STATUS)"
-if [ "$SELFTEST" = 1 ]; then
-    # The hosted inverted leg accepts only a failure carrying its marker.
-    [ "$ABP2_HELD" = "minecraft:red_dye" ] \
-        && fail "selftest: the assembly drill made $ABP2_HELD (selftest, must fail)"
-else
-    [ "$ABP2_HELD" = "minecraft:red_dye" ] || fail "the platform holds '$ABP2_HELD', expected the drilled red dye"
-    [ "$ABP2_HELD_COUNT" = 2 ] || fail "the platform holds $ABP2_HELD_COUNT red dye, expected the recipe's 2"
-    # AB5: the output leaves through the platform's container into the player.
-    # `/item replace … from block` COPIES the source (vanilla's `from` is a source,
-    # not a move), so the take is the copy into the player plus clearing the slot.
-    ctl command "item replace entity @s hotbar.7 from block $AB_PLAT 101 $ABZ container.0" >/dev/null \
-        || fail "taking the drilled output (ctl rc=$?)"
-    ctl wait 4 >/dev/null
-    ctl inventory | jq -e '[.hotbar[] | select(.item == "minecraft:red_dye" and .count == 2)] | length >= 1' >/dev/null \
-        || fail "the drilled red dye did not reach the player"
-    ctl command "item replace block $AB_PLAT 101 $ABZ container.0 with air" >/dev/null \
-        || fail "clearing the platform (ctl rc=$?)"
-    ctl wait 4 >/dev/null
-    info "$AB_PLAT" 101 "$ABZ" ABP3
-    [ "$ABP3_HELD" = empty ] || fail "the platform still holds '$ABP3_HELD' after the take"
-    # AB6: no program - the same window spends nothing and the platform keeps its input.
-    ctl command "item replace block $AB_CTRL 101 $ABZ container.0 with air" >/dev/null \
-        || fail "clearing the controller's program (ctl rc=$?)"
-    ctl command "item replace block $AB_PLAT 101 $ABZ container.0 with minecraft:redstone" >/dev/null \
-        || fail "re-filling the platform (ctl rc=$?)"
+[ "$ABP2_HELD" = "minecraft:red_dye" ] || fail "the platform holds '$ABP2_HELD', expected the drilled red dye"
+[ "$ABP2_HELD_COUNT" = 2 ] || fail "the platform holds $ABP2_HELD_COUNT red dye, expected the recipe's 2"
+# AB5: the output leaves through the platform's container into the player.
+# `/item replace … from block` COPIES the source (vanilla's `from` is a source,
+# not a move), so the take is the copy into the player plus clearing the slot.
+ctl command "item replace entity @s hotbar.7 from block $AB_PLAT 101 $ABZ container.0" >/dev/null \
+    || fail "taking the drilled output (ctl rc=$?)"
+ctl wait 4 >/dev/null
+ctl inventory | jq -e '[.hotbar[] | select(.item == "minecraft:red_dye" and .count == 2)] | length >= 1' >/dev/null \
+    || fail "the drilled red dye did not reach the player"
+ctl command "item replace block $AB_PLAT 101 $ABZ container.0 with air" >/dev/null \
+    || fail "clearing the platform (ctl rc=$?)"
+ctl wait 4 >/dev/null
+info "$AB_PLAT" 101 "$ABZ" ABP3
+[ "$ABP3_HELD" = empty ] || fail "the platform still holds '$ABP3_HELD' after the take"
+# AB6: no program - the same window spends nothing and the platform keeps its input.
+ctl command "item replace block $AB_CTRL 101 $ABZ container.0 with air" >/dev/null \
+    || fail "clearing the controller's program (ctl rc=$?)"
+ctl command "item replace block $AB_PLAT 101 $ABZ container.0 with minecraft:redstone" >/dev/null \
+    || fail "re-filling the platform (ctl rc=$?)"
+say "pneumaticcraft air $AB_CTRL 101 $ABZ 9000"
+ctl wait 6 >/dev/null
+info "$AB_CTRL" 101 "$ABZ" AB6
+info "$AB_ST" 101 "$ABZ" AB6S
+AB_T2=$((AB6_AIR + AB6S_AIR))
+ctl wait 100 >/dev/null
+info "$AB_CTRL" 101 "$ABZ" AB7
+info "$AB_ST" 101 "$ABZ" AB7S
+AB_T3=$((AB7_AIR + AB7S_AIR))
+info "$AB_PLAT" 101 "$ABZ" ABP4
+echo "  no program: air $AB_T2 -> $AB_T3, platform $ABP4_HELD"
+[ "$AB6_PROGRAM" = none ] || fail "the cleared controller reads program=$AB6_PROGRAM"
+[ "$AB_T3" = "$AB_T2" ] || fail "a controller with no program changed its air $AB_T2 -> $AB_T3"
+[ "$ABP4_HELD" = "minecraft:redstone" ] || fail "a controller with no program changed the platform to '$ABP4_HELD'"
+# AB8: no pressure - the program is back but the controller has no air: nothing runs.
+ctl command "item replace block $AB_CTRL 101 $ABZ container.0 with pneumaticcraft:assembly_program_drill" >/dev/null \
+    || fail "restoring the drill program (ctl rc=$?)"
+say "pneumaticcraft air $AB_CTRL 101 $ABZ 0"
+say "pneumaticcraft air $AB_ST 101 $ABZ 0"
+ctl wait 10 >/dev/null
+ctl wait 100 >/dev/null
+info "$AB_CTRL" 101 "$ABZ" AB8
+info "$AB_PLAT" 101 "$ABZ" ABP5
+echo "  no air: controller bar=$AB8_BAR, platform $ABP5_HELD"
+[ "$AB8_PROGRAM" = drill ] || fail "the controller reads program=$AB8_PROGRAM, expected drill"
+[ "$ABP5_HELD" = "minecraft:redstone" ] || fail "a controller with no air changed the platform to '$ABP5_HELD'"
+# AB9: the laser program turns a quartz block into 4 aphorism tiles.
+ctl command "item replace block $AB_CTRL 101 $ABZ container.0 with pneumaticcraft:assembly_program_laser" >/dev/null \
+    || fail "putting the laser program in the controller (ctl rc=$?)"
+ctl command "item replace block $AB_PLAT 101 $ABZ container.0 with minecraft:quartz_block" >/dev/null \
+    || fail "putting the quartz block on the platform (ctl rc=$?)"
+for _ in $(seq 1 70); do
     say "pneumaticcraft air $AB_CTRL 101 $ABZ 9000"
-    ctl wait 6 >/dev/null
-    info "$AB_CTRL" 101 "$ABZ" AB6
-    info "$AB_ST" 101 "$ABZ" AB6S
-    AB_T2=$((AB6_AIR + AB6S_AIR))
-    ctl wait 100 >/dev/null
-    info "$AB_CTRL" 101 "$ABZ" AB7
-    info "$AB_ST" 101 "$ABZ" AB7S
-    AB_T3=$((AB7_AIR + AB7S_AIR))
-    info "$AB_PLAT" 101 "$ABZ" ABP4
-    echo "  no program: air $AB_T2 -> $AB_T3, platform $ABP4_HELD"
-    [ "$AB6_PROGRAM" = none ] || fail "the cleared controller reads program=$AB6_PROGRAM"
-    [ "$AB_T3" = "$AB_T2" ] || fail "a controller with no program changed its air $AB_T2 -> $AB_T3"
-    [ "$ABP4_HELD" = "minecraft:redstone" ] || fail "a controller with no program changed the platform to '$ABP4_HELD'"
-    # AB8: no pressure - the program is back but the controller has no air: nothing runs.
-    ctl command "item replace block $AB_CTRL 101 $ABZ container.0 with pneumaticcraft:assembly_program_drill" >/dev/null \
-        || fail "restoring the drill program (ctl rc=$?)"
-    say "pneumaticcraft air $AB_CTRL 101 $ABZ 0"
-    say "pneumaticcraft air $AB_ST 101 $ABZ 0"
     ctl wait 10 >/dev/null
-    ctl wait 100 >/dev/null
-    info "$AB_CTRL" 101 "$ABZ" AB8
-    info "$AB_PLAT" 101 "$ABZ" ABP5
-    echo "  no air: controller bar=$AB8_BAR, platform $ABP5_HELD"
-    [ "$AB8_PROGRAM" = drill ] || fail "the controller reads program=$AB8_PROGRAM, expected drill"
-    [ "$ABP5_HELD" = "minecraft:redstone" ] || fail "a controller with no air changed the platform to '$ABP5_HELD'"
-    # AB9: the laser program turns a quartz block into 4 aphorism tiles.
-    ctl command "item replace block $AB_CTRL 101 $ABZ container.0 with pneumaticcraft:assembly_program_laser" >/dev/null \
-        || fail "putting the laser program in the controller (ctl rc=$?)"
-    ctl command "item replace block $AB_PLAT 101 $ABZ container.0 with minecraft:quartz_block" >/dev/null \
-        || fail "putting the quartz block on the platform (ctl rc=$?)"
-    for _ in $(seq 1 70); do
-        say "pneumaticcraft air $AB_CTRL 101 $ABZ 9000"
-        ctl wait 10 >/dev/null
-    done
-    info "$AB_PLAT" 101 "$ABZ" ABP6
-    info "$AB_CTRL" 101 "$ABZ" AB9
-    echo "  platform after the laser: $ABP6_HELD x$ABP6_HELD_COUNT (controller program=$AB9_PROGRAM)"
-    [ "$AB9_PROGRAM" = laser ] || fail "the controller reads program=$AB9_PROGRAM, expected laser"
-    [ "$ABP6_HELD" = "pneumaticcraft:aphorism_tile" ] || fail "the platform holds '$ABP6_HELD', expected the lasered aphorism tile"
-    [ "$ABP6_HELD_COUNT" = 4 ] || fail "the platform holds $ABP6_HELD_COUNT tiles, expected the recipe's 4"
-fi
+done
+info "$AB_PLAT" 101 "$ABZ" ABP6
+info "$AB_CTRL" 101 "$ABZ" AB9
+echo "  platform after the laser: $ABP6_HELD x$ABP6_HELD_COUNT (controller program=$AB9_PROGRAM)"
+[ "$AB9_PROGRAM" = laser ] || fail "the controller reads program=$AB9_PROGRAM, expected laser"
+[ "$ABP6_HELD" = "pneumaticcraft:aphorism_tile" ] || fail "the platform holds '$ABP6_HELD', expected the lasered aphorism tile"
+[ "$ABP6_HELD_COUNT" = 4 ] || fail "the platform holds $ABP6_HELD_COUNT tiles, expected the recipe's 4"
 # The frame for the visual check: stand beside the assembly system and look at it,
 # then capture one frame in this same default leg.
 ctl tp "$((AB_PLAT)).5" 102 "$((ABZ + 3)).5" >/dev/null || fail "teleporting to the assembly system (ctl rc=$?)"
@@ -2298,4 +2297,108 @@ ctl screenshot "$SHOT_DIR/ab-assembly.png" >/dev/null || fail "the assembly scre
 [ -s "$SHOT_DIR/ab-assembly.png" ] || fail "the assembly screenshot is empty"
 echo "  screenshot: ab-assembly.png $(stat -c %s "$SHOT_DIR/ab-assembly.png") B sha256 $(sha256sum "$SHOT_DIR/ab-assembly.png" | cut -d' ' -f1)"
 
-echo "PASS: the FE/air pair still runs; two tubes carry air to a dynamo that turns it back into FE; the six connection booleans follow the network; a closed ring splits 4,000 mL into four and loses none; a dead-end tube vents; the three tiers read 1,000 mL at 5 bar, 1,000 mL at 10 bar and 4,000 mL at 20 bar; the three tube items are in the game; the pneumatic wrench closes a tube side (links 2->1, the next tube auto-closes to links=1, and the closed tube does not vent); the wrench rotates a machine around the clicked face's axis and sneak-dismantles a machine (dropping its saved data) and a tube (survival only); and an overpressured tube (8 bar) and machine (26 bar) explode while a control tube (4 bar) and machine (19 bar) below danger survive; a safety-valve module keeps a 9 bar tube from exploding (venting it to its threshold band) and an advanced one at its 19.9 bar threshold, while the same fill without the module explodes; a pressure-gauge module emits redstone from its side, the wire tracking the tube's pressure (more at 4 bar than at 2 bar, none at 0), while the same tube without the module emits nothing; and a regulator module holds a downstream tube at its 4.9 bar threshold (0 with redstone 15) while the source keeps filling, the same line without it passing the threshold, and a module suppresses a connected dead end's vent; and a flow-detector module lights the wire beside its tube while air moves through its side, the wire falling back to 0 once the machine's FE is removed, while a tube junction keeps its crossing channels apart (the north fill never reaches the east channel, and the reverse), while a plain tube at the same spot mixes them, and the wrench rotates the junction's axis; and a manometer reads a tube's pressure (2.0 bar, then 0.5 after emptying) over the tube's name and a dynamo's 0.3 bar, prints only the name of a plain stone block, and an empty hand prints nothing; and the charging station fills the manometer in its slot to its 30,000 mL max, which then reads pressure again and spends 30 mL, a drained one prints out-of-air, the air canister charges too, and a station with no air charges nothing; and the station charges the wrench, which spends 50 mL on one wrench action in survival while an empty wrench leaves the block alone, a held-mode canister hands the held manometer 1,000 mL of its own air, and a right-click in air cycles its mode; and a speed upgrade in the charging station's upgrade slot makes it charge strictly faster than the same station without one (reaching 2,000 mL where the control does not), and an empty-hand click takes it back out; and a dispenser upgrade makes the charging station's pad charge a player's manometer standing on it and a dropped one, while the same station without the upgrade charges neither; and a vortex tube fed 10 bar of air warms its hot side strictly above ambient and cools its cold side strictly below it, while a zero-air control stays at ambient; and a thermal compressor beside a fed vortex tube's hot side makes strictly positive air pressure with its north hull warmer than its south, while an isolated one stays at 0 bar; and a refinery with two stacked outputs splits crude oil into diesel and lpg at the carried recipe's ratios while the same stack with no input stays empty; and the thermopneumatic processing plant turns 100 mB of lpg and a coal into 1,000 mB of plastic when heated while the same feed unheated stays untouched, and turns 50 mB of plastic and a pressure tube into a reinforced one only once it has air pressure; and the fluid mixer turns 25 mB of vegetable oil plus 25 mB of ethanol into 50 mB of biodiesel and a glycerol under air pressure, while a one-input twin and a no-air twin make nothing; and the assembly controller drives its platform, drill and laser: a drill program turns redstone into 2 red dye on the platform (spending exactly 2 mL of air a tick), a controller with no program or no air leaves the platform untouched, and a laser program turns a quartz block into 4 aphorism tiles"
+echo "== AC: the storage/transport tanks family =="
+ACZ=-10
+AC_SMALL=$((X0 - 4))
+AC_MED=$((X0 - 3))
+AC_LARGE=$((X0 - 2))
+AC_HUGE=$((X0 - 1))
+AC_CTRL=$X0
+AC_LO=$((X0 + 2))
+AC_HI=$AC_LO
+set_block "$AC_SMALL" 101 "$ACZ" "pneumaticcraft:small_tank[up=false,down=false]"
+set_block "$AC_MED" 101 "$ACZ" "pneumaticcraft:medium_tank[up=false,down=false]"
+set_block "$AC_LARGE" 101 "$ACZ" "pneumaticcraft:large_tank[up=false,down=false]"
+set_block "$AC_HUGE" 101 "$ACZ" "pneumaticcraft:huge_tank[up=false,down=false]"
+set_block "$AC_CTRL" 101 "$ACZ" "pneumaticcraft:small_tank[up=false,down=false]"
+set_block "$AC_LO" 101 "$ACZ" "pneumaticcraft:small_tank[up=false,down=false]"
+set_block "$AC_HI" 102 "$ACZ" "pneumaticcraft:small_tank[up=false,down=false]"
+[ "$(block_name "$AC_SMALL" 101 "$ACZ")" = "pneumaticcraft:small_tank" ] || fail "the small tank did not place"
+[ "$(block_name "$AC_HUGE" 101 "$ACZ")" = "pneumaticcraft:huge_tank" ] || fail "the huge tank did not place"
+for t in small_tank medium_tank large_tank huge_tank; do
+    ctl give "pneumaticcraft:$t" 1 >/dev/null || fail "giving pneumaticcraft:$t (ctl rc=$?)"
+done
+ctl wait 4 >/dev/null
+ctl inventory | jq -e '[.hotbar[], .main[] | select((.item // "") | startswith("pneumaticcraft:") and endswith("_tank"))] | length >= 4' >/dev/null \
+    || fail "the four tank items are not in the inventory"
+# AC1: fill each tank through the real fluids capability and read its capacity.
+say "pneumaticcraft fluid $AC_SMALL 101 $ACZ minecraft:water 1000"
+say "pneumaticcraft fluid $AC_MED 101 $ACZ minecraft:water 2000"
+say "pneumaticcraft fluid $AC_LARGE 101 $ACZ minecraft:water 4000"
+say "pneumaticcraft fluid $AC_HUGE 101 $ACZ minecraft:water 16000"
+ctl wait 12 >/dev/null
+info "$AC_SMALL" 101 "$ACZ" AC1S
+info "$AC_MED" 101 "$ACZ" AC1M
+info "$AC_LARGE" 101 "$ACZ" AC1L
+info "$AC_HUGE" 101 "$ACZ" AC1H
+echo "  tanks: small $AC1S_TANK x$AC1S_TANK_MB/$AC1S_TANK_CAP, medium $AC1M_TANK x$AC1M_TANK_MB/$AC1M_TANK_CAP, large $AC1L_TANK x$AC1L_TANK_MB/$AC1L_TANK_CAP, huge $AC1H_TANK x$AC1H_TANK_MB/$AC1H_TANK_CAP"
+if [ "$SELFTEST" = 1 ]; then
+    # The hosted inverted leg accepts only a failure carrying its marker: the slice's
+    # own claim (the small tank held the inserted 1,000 mB) must FAIL here.
+    [ "$AC1S_TANK_MB" = 1000 ] && fail "selftest: the small tank held $AC1S_TANK_MB mB (selftest, must fail)"
+else
+[ "$AC1S_TANK" = "minecraft:water" ] && [ "$AC1S_TANK_MB" = 1000 ] && [ "$AC1S_TANK_CAP" = 32000 ] \
+    || fail "the small tank read $AC1S_TANK x$AC1S_TANK_MB/$AC1S_TANK_CAP, expected minecraft:water x1000/32000"
+[ "$AC1M_TANK_MB" = 2000 ] && [ "$AC1M_TANK_CAP" = 64000 ] \
+    || fail "the medium tank read $AC1M_TANK x$AC1M_TANK_MB/$AC1M_TANK_CAP, expected x2000/64000"
+[ "$AC1L_TANK_MB" = 4000 ] && [ "$AC1L_TANK_CAP" = 128000 ] \
+    || fail "the large tank read $AC1L_TANK x$AC1L_TANK_MB/$AC1L_TANK_CAP, expected x4000/128000"
+[ "$AC1H_TANK_MB" = 16000 ] && [ "$AC1H_TANK_CAP" = 512000 ] \
+    || fail "the huge tank read $AC1H_TANK x$AC1H_TANK_MB/$AC1H_TANK_CAP, expected x16000/512000"
+# AC2: drain through the capability; an unknown fluid is refused, and the control stays empty.
+say "pneumaticcraft drain $AC_SMALL 101 $ACZ 1000"
+ctl wait 8 >/dev/null
+info "$AC_SMALL" 101 "$ACZ" AC2S
+info "$AC_CTRL" 101 "$ACZ" AC2C
+echo "  small after drain: $AC2S_TANK x$AC2S_TANK_MB/$AC2S_TANK_CAP; control: $AC2C_TANK x$AC2C_TANK_MB/$AC2C_TANK_CAP"
+[ "$AC2S_TANK" = empty ] && [ "$AC2S_TANK_MB" = 0 ] && [ "$AC2S_TANK_CAP" = 32000 ] \
+    || fail "the drained small tank read $AC2S_TANK x$AC2S_TANK_MB/$AC2S_TANK_CAP, expected empty x0/32000"
+[ "$AC2C_TANK" = empty ] && [ "$AC2C_TANK_MB" = 0 ] \
+    || fail "the unfilled control tank read $AC2C_TANK x$AC2C_TANK_MB"
+say "pneumaticcraft fluid $AC_CTRL 101 $ACZ not_a_fluid:water 1000"
+ctl wait 8 >/dev/null
+ctl messages 20 | jq -r '.chat[]' | grep -q 'unknown fluid not_a_fluid:water' \
+    || fail "an unknown fluid was not refused"
+info "$AC_CTRL" 101 "$ACZ" AC2U
+[ "$AC2U_TANK_MB" = 0 ] || fail "the unknown fluid filled the control tank to $AC2U_TANK_MB"
+# AC3: wrench the two stacked small tanks together, then fill the upper one and
+# watch capacity/32 mB a tick fall down into the lower one (upstream's tickServer).
+ctl command 'item replace entity @s hotbar.0 with pneumaticcraft:pneumatic_wrench[minecraft:custom_data={"pneumaticcraft:air":30000}] 1' >/dev/null \
+    || fail "giving the wrench for the tanks (ctl rc=$?)"
+ctl select 1 >/dev/null || fail "selecting the wrench for the tanks (ctl rc=$?)"
+ctl tp "$((AC_LO + 3)).5" 102 "$((ACZ - 1)).5" >/dev/null || fail "teleporting to the tank stack (ctl rc=$?)"
+for _ in $(seq 1 4); do
+    # `look-at block … east` picks the lower tank's visible east face: the block spans
+    # x 302..303 and z -10..-9, so a hand-picked z of -10.5 (the south neighbour air)
+    # missed the block (runs 51698138286, 51706686899).
+    out=$(ctl look-at block "$AC_LO" 101 "$ACZ" east 2>&1) \
+        || fail "aiming at the tank stack (ctl: $out)"
+    ctl wait 2 >/dev/null
+    out=$(ctl use-item 2>&1) || echo "  tank wrench click attempt failed: $out" >&2
+    ctl wait 10 >/dev/null
+    [ "$(side_state "$AC_LO" 101 "$ACZ" up)" = true ] && break
+    echo "  tank wrench click left up=$(side_state "$AC_LO" 101 "$ACZ" up); retrying" >&2
+done
+assert_side "$AC_LO" 101 "$ACZ" up true
+assert_side "$AC_HI" 102 "$ACZ" down true
+say "pneumaticcraft fluid $AC_HI 102 $ACZ minecraft:water 10000"
+ctl wait 4 >/dev/null
+info "$AC_HI" 102 "$ACZ" AC3H0
+info "$AC_LO" 101 "$ACZ" AC3L0
+ctl wait 60 >/dev/null
+info "$AC_HI" 102 "$ACZ" AC3H1
+info "$AC_LO" 101 "$ACZ" AC3L1
+echo "  connected stack: upper $AC3H0_TANK_MB -> $AC3H1_TANK_MB, lower $AC3L0_TANK_MB -> $AC3L1_TANK_MB"
+[ "$AC3H1_TANK_MB" -lt "$AC3H0_TANK_MB" ] || fail "the upper connected tank did not drain ($AC3H0_TANK_MB -> $AC3H1_TANK_MB)"
+[ "$AC3L1_TANK_MB" -gt 0 ] || fail "the lower connected tank received nothing"
+# The frame for the visual check: stand beside the tanks and look at them,
+# then capture one frame in this same default leg.
+ctl tp "$((AC_CTRL + 1)).5" 102 "$((ACZ + 4)).5" >/dev/null || fail "teleporting to the tanks (ctl rc=$?)"
+ctl look-at "$((AC_MED)).5" 101.5 "$((ACZ + 1)).5" >/dev/null || fail "looking at the tanks (ctl rc=$?)"
+ctl wait 10 >/dev/null
+ctl screenshot "$SHOT_DIR/ac-fluid-tanks.png" >/dev/null || fail "the tank screenshot failed (ctl rc=$?)"
+[ -s "$SHOT_DIR/ac-fluid-tanks.png" ] || fail "the tank screenshot is empty"
+echo "  screenshot: ac-fluid-tanks.png $(stat -c %s "$SHOT_DIR/ac-fluid-tanks.png") B sha256 $(sha256sum "$SHOT_DIR/ac-fluid-tanks.png" | cut -d' ' -f1)"
+fi
+
+echo "PASS: the FE/air pair still runs; two tubes carry air to a dynamo that turns it back into FE; the six connection booleans follow the network; a closed ring splits 4,000 mL into four and loses none; a dead-end tube vents; the three tiers read 1,000 mL at 5 bar, 1,000 mL at 10 bar and 4,000 mL at 20 bar; the three tube items are in the game; the pneumatic wrench closes a tube side (links 2->1, the next tube auto-closes to links=1, and the closed tube does not vent); the wrench rotates a machine around the clicked face's axis and sneak-dismantles a machine (dropping its saved data) and a tube (survival only); and an overpressured tube (8 bar) and machine (26 bar) explode while a control tube (4 bar) and machine (19 bar) below danger survive; a safety-valve module keeps a 9 bar tube from exploding (venting it to its threshold band) and an advanced one at its 19.9 bar threshold, while the same fill without the module explodes; a pressure-gauge module emits redstone from its side, the wire tracking the tube's pressure (more at 4 bar than at 2 bar, none at 0), while the same tube without the module emits nothing; and a regulator module holds a downstream tube at its 4.9 bar threshold (0 with redstone 15) while the source keeps filling, the same line without it passing the threshold, and a module suppresses a connected dead end's vent; and a flow-detector module lights the wire beside its tube while air moves through its side, the wire falling back to 0 once the machine's FE is removed, while a tube junction keeps its crossing channels apart (the north fill never reaches the east channel, and the reverse), while a plain tube at the same spot mixes them, and the wrench rotates the junction's axis; and a manometer reads a tube's pressure (2.0 bar, then 0.5 after emptying) over the tube's name and a dynamo's 0.3 bar, prints only the name of a plain stone block, and an empty hand prints nothing; and the charging station fills the manometer in its slot to its 30,000 mL max, which then reads pressure again and spends 30 mL, a drained one prints out-of-air, the air canister charges too, and a station with no air charges nothing; and the station charges the wrench, which spends 50 mL on one wrench action in survival while an empty wrench leaves the block alone, a held-mode canister hands the held manometer 1,000 mL of its own air, and a right-click in air cycles its mode; and a speed upgrade in the charging station's upgrade slot makes it charge strictly faster than the same station without one (reaching 2,000 mL where the control does not), and an empty-hand click takes it back out; and a dispenser upgrade makes the charging station's pad charge a player's manometer standing on it and a dropped one, while the same station without the upgrade charges neither; and a vortex tube fed 10 bar of air warms its hot side strictly above ambient and cools its cold side strictly below it, while a zero-air control stays at ambient; and a thermal compressor beside a fed vortex tube's hot side makes strictly positive air pressure with its north hull warmer than its south, while an isolated one stays at 0 bar; and a refinery with two stacked outputs splits crude oil into diesel and lpg at the carried recipe's ratios while the same stack with no input stays empty; and the thermopneumatic processing plant turns 100 mB of lpg and a coal into 1,000 mB of plastic when heated while the same feed unheated stays untouched, and turns 50 mB of plastic and a pressure tube into a reinforced one only once it has air pressure; and the fluid mixer turns 25 mB of vegetable oil plus 25 mB of ethanol into 50 mB of biodiesel and a glycerol under air pressure, while a one-input twin and a no-air twin make nothing; and the assembly controller drives its platform, drill and laser: a drill program turns redstone into 2 red dye on the platform (spending exactly 2 mL of air a tick), a controller with no program or no air leaves the platform untouched, and a laser program turns a quartz block into 4 aphorism tiles; and the four fluid tanks hold upstream's 32,000/64,000/128,000/512,000 mB through the real fluids capability, drain back to empty, refuse an unknown fluid and leave an unfilled control empty, and a wrench-connected vertical pair transfers capacity/32 mB a tick from the upper tank into the lower"

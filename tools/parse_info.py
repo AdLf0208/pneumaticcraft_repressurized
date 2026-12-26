@@ -35,7 +35,8 @@ PATTERN = re.compile(
     r"(?: outputs=(?P<outputs>\d+))?(?: recipe=(?P<recipe>\S+))?(?: work=(?P<work>-?\d+))?"
     r"(?: program=(?P<program>\S+))?(?: status=(?P<status>\S+))?(?: machines=(?P<machines>\d+))?"
     r"(?: missing=(?P<missing>\S+))?(?: duplicate=(?P<duplicate>\w+))?"
-    r"(?: held=(?P<held>\S+) x(?P<held_count>\d+))?(?: step=(?P<step>\d+))?$"
+    r"(?: held=(?P<held>\S+) x(?P<held_count>\d+))?(?: step=(?P<step>\d+))?"
+    r"(?: up=(?P<up>\w+))?(?: down=(?P<down>\w+))?$"
 )
 
 
@@ -99,6 +100,9 @@ def main() -> int:
     print(f"HELD={fields['held'] or ''}")
     print(f"HELD_COUNT={fields['held_count'] or ''}")
     print(f"STEP={fields['step'] or ''}")
+    # The storage tanks' vertical wrench connections.
+    print(f"UP={fields['up'] or ''}")
+    print(f"DOWN={fields['down'] or ''}")
     return 0
 
 
